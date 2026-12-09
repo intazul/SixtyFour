@@ -107,7 +107,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
           {/* Alternating Obsidian Concentric Rings */}
           {RINGS.map((scale, idx) => {
             const isOuter = idx === 0;
-            const fill = idx % 2 === 0 ? 'rgba(18,18,24,0.82)' : 'rgba(28,28,36,0.78)';
+            const fill = idx % 2 === 0 ? 'rgba(14,14,20,0.48)' : 'rgba(24,24,34,0.42)';
             return (
               <polygon
                 key={scale}

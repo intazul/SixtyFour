@@ -1198,25 +1198,25 @@ export default function App() {
   }, [stats.botRivalries]);
 
   return (
-    <div className="w-full h-[100dvh] bg-[#18181D] flex justify-center overflow-hidden relative">
-      {/* Darker Desktop Outer Backdrop Echo */}
+    <div className="w-full h-[100dvh] bg-[#070709] flex justify-center overflow-hidden relative">
+      {/* Obsidian Desktop Outer Backdrop Echo */}
       <img
-        src="/assets/aistudio/a2ffa413-d4e1-4e53-b180-2a4b4e2a40d8_b7d7705a.jpeg"
+        src="/assets/aistudio/c21f0c833ce9cb8ea6d9cb97bbf9a093_2376371e.jpg"
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover object-center opacity-[0.35] brightness-[0.65] contrast-[1.25] grayscale blur-[4px] pointer-events-none select-none"
+        className="absolute inset-0 w-full h-full object-cover object-center opacity-[0.55] brightness-[1.02] contrast-[1.15] blur-[4px] pointer-events-none select-none"
       />
       {/* Strict Portrait Monolith Container */}
-      <div className="w-full max-w-[460px] h-full bg-[#121216] border-x border-white/15 flex flex-col overflow-hidden relative shadow-[0_28px_90px_rgba(0,0,0,0.55)]">
-        {/* Darker High-Contrast Chess Wallpaper */}
+      <div className="w-full max-w-[460px] h-full bg-[#070709] border-x border-white/15 flex flex-col overflow-hidden relative shadow-[0_28px_90px_rgba(0,0,0,0.65)]">
+        {/* Transparent Obsidian King & Marble Chess Wallpaper */}
         <div className="absolute inset-0 z-0 pointer-events-none select-none overflow-hidden">
           <img
-            src="/assets/aistudio/a2ffa413-d4e1-4e53-b180-2a4b4e2a40d8_b7d7705a.jpeg"
+            src="/assets/aistudio/c21f0c833ce9cb8ea6d9cb97bbf9a093_2376371e.jpg"
             alt=""
             aria-hidden="true"
-            className="w-full h-full object-cover object-center opacity-[0.62] brightness-[0.72] contrast-[1.32] grayscale"
+            className="w-full h-full object-cover object-center opacity-[0.84] brightness-[1.06] contrast-[1.12]"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/15 to-black/40" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/5 to-black/28" />
         </div>
         <div className="relative z-10 flex flex-col flex-1 h-full overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
@@ -2029,7 +2029,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.988, transition: { duration: 0.14, ease: [0.4, 0, 1, 1] } }}
               transition={{ duration: 0.19, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute inset-0 z-45 bg-[#121216]/94 flex flex-col overflow-hidden gpu-layer"
+              className="absolute inset-0 z-45 bg-black/45 backdrop-blur-[3px] flex flex-col overflow-hidden gpu-layer"
             >
               <AnalysisView
                 match={analyzingState.match}

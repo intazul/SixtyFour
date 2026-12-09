@@ -89,34 +89,34 @@
     inset 0 -1.5px 0 rgba(0, 0, 0, 0.92);
 }
 
-/* Grandmaster Obsidian Smoked-Glass Surfaces (GPU-optimized blur + paint containment) */
+/* Grandmaster Obsidian Smoked-Glass Surfaces (GPU-optimized translucent glass) */
 .obsidian-glass-card {
-  background: linear-gradient(180deg, rgba(16, 16, 22, 0.86) 0%, rgba(9, 9, 13, 0.90) 100%);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(12, 12, 18, 0.56) 0%, rgba(7, 7, 11, 0.66) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
     0 20px 44px -12px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.20);
   color: #FFFFFF;
 }
 
 .luxury-card {
-  background: linear-gradient(180deg, rgba(17, 17, 23, 0.88) 0%, rgba(10, 10, 14, 0.92) 100%);
+  background: linear-gradient(180deg, rgba(14, 14, 20, 0.60) 0%, rgba(8, 8, 12, 0.70) 100%);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
     0 14px 32px -10px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
   color: #FFFFFF;
   contain: layout style;
 }
 
 .game-topbar {
-  background: linear-gradient(180deg, rgba(6, 6, 9, 0.84) 0%, rgba(6, 6, 9, 0.48) 72%, rgba(6, 6, 9, 0.08) 100%);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: linear-gradient(180deg, rgba(5, 5, 8, 0.58) 0%, rgba(5, 5, 8, 0.25) 72%, rgba(5, 5, 8, 0.0) 100%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 
