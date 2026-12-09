@@ -1,7 +1,6 @@
 export type PieceColor = 'w' | 'b';
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PieceStyleId = 'staunton' | 'bauhaus' | 'imperial';
-export type VisualMode = '2d' | '3d';
 export type GameMode =
   | 'ranked'
   | 'casual'
@@ -19,10 +18,20 @@ export type GameMode =
   | 'endgameboss';
 
 export type SkillLevel = 'Beginner' | 'Intermediate' | 'Advanced' | 'Pro';
-export type CameraPreset = 'classic' | 'low' | 'overhead';
 export type LuxuryFinishId = 'obsidian' | 'titanium' | 'quartz' | 'chrome';
 export type GhostOverlayMode = 'off' | 'peak' | 'tal' | 'capablanca';
 export type BlindfoldStage = 'normal' | 'dots' | 'hidden';
+
+export interface PremoveSpec {
+  from: string;
+  to: string;
+}
+
+export interface MoveStamp {
+  square: string;
+  badge: '!!' | '!' | '?!' | '?' | '??';
+  label: string;
+}
 
 export type GauntletPerkId =
   | 'undo_shield'
@@ -163,6 +172,7 @@ export interface PlayerStats {
   visualizationSolved?: number;
   activityDays?: string[]; // YYYY-MM-DD dates with completed activity
   rushBestScore?: number;
+  survivalBestScore?: number;
   gauntletBestStage?: number;
   gauntletWins?: number;
   beat2000Bot?: boolean;
@@ -177,8 +187,6 @@ export interface PlayerStats {
 export interface AppSettings {
   pieceStyle: PieceStyleId;
   luxuryFinish: LuxuryFinishId;
-  visualMode: VisualMode;
-  cameraPreset: CameraPreset;
   hapticsEnabled: boolean;
   soundEnabled: boolean;
   teachingEnabled: boolean;

@@ -28,7 +28,6 @@ import { PUZZLES, getDailyPuzzle, getPuzzlesForAxis } from '../data/puzzles';
 import { TRAINING_MODULES } from '../data/training';
 import { ENDGAME_BOSSES, TRAP_SCENARIOS, VISUALIZATION_DRILLS } from '../data/variants';
 import {
-  CameraPreset,
   DailyCheckupRecord,
   EndgameBossTrial,
   GrandmasterStudy,
@@ -39,16 +38,14 @@ import {
   SkillLevel,
   TrainingLesson,
   TrapScenario,
-  VisualMode,
 } from '../types/chess';
 import { WeaknessReport, WeakPositionDrill } from '../utils/weaknessAnalysis';
 import { Board2D } from './Board2D';
-import { Board3D } from './Board3D';
 import { ChessPiece2D } from './ChessPieces2D';
 import { triggerHaptic } from '../utils/haptics';
 import { getLocalDateKey } from '../utils/storage';
 
-export type LearnSubTab = 'modules' | 'weakness' | 'masters' | 'puzzles' | 'rush' | 'daily';
+export type LearnSubTab = 'survival' | 'rush' | 'weakness' | 'modules' | 'daily';
 
 export interface LearnInitialFocus {
   tab: LearnSubTab;
@@ -61,8 +58,6 @@ export interface LearnInitialFocus {
 interface LearnViewProps {
   pieceStyle: PieceStyleId;
   luxuryFinish?: LuxuryFinishId;
-  visualMode: VisualMode;
-  cameraPreset: CameraPreset;
   showCoordinates: boolean;
   hapticsEnabled: boolean;
   soundEnabled: boolean;
@@ -70,6 +65,7 @@ interface LearnViewProps {
   puzzlesSolved: number;
   puzzleStreak: number;
   rushBestScore: number;
+  survivalBestScore?: number;
   dailyHistory: DailyCheckupRecord[];
   completedLessons: string[];
   completedMasterclasses: string[];
@@ -80,6 +76,7 @@ interface LearnViewProps {
   initialFocus?: LearnInitialFocus | null;
   onPuzzleResult: (solved: boolean, puzzleRating: number) => void;
   onRushFinished: (score: number) => void;
+  onSurvivalFinished?: (score: number) => void;
   onDailyCompleted: (record: DailyCheckupRecord) => void;
   onLessonCompleted: (lessonId: string) => void;
   onMasterclassCompleted: (studyId: string) => void;
@@ -101,8 +98,6 @@ const PIECE_CURATED_LESSONS: { piece: PieceType; title: string; focus: string; l
 export const LearnView: React.FC<LearnViewProps> = ({
   pieceStyle,
   luxuryFinish = 'obsidian',
-  visualMode,
-  cameraPreset,
   showCoordinates,
   hapticsEnabled,
   soundEnabled,
@@ -110,6 +105,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
   puzzlesSolved,
   puzzleStreak,
   rushBestScore,
+  survivalBestScore = 0,
   dailyHistory,
   completedLessons,
   completedMasterclasses,
@@ -120,6 +116,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
   initialFocus,
   onPuzzleResult,
   onRushFinished,
+  onSurvivalFinished,
   onDailyCompleted,
   onLessonCompleted,
   onMasterclassCompleted,
@@ -128,12 +125,26 @@ export const LearnView: React.FC<LearnViewProps> = ({
   onStartEndgameBoss,
   onBack,
 }) => {
-  const [subTab, setSubTab] = useState<LearnSubTab>(initialFocus?.tab ?? 'modules');
+  const [subTab, setSubTab] = useState<LearnSubTab>(initialFocus?.tab ?? 'survival');
+  const [pathSection, setPathSection] = useState<'lessons' | 'puzzles' | 'masters'>('lessons');
   const [levelFilter, setLevelFilter] = useState<'All' | SkillLevel>('All');
 
   // Grandmaster study state
   const [activeStudy, setActiveStudy] = useState<GrandmasterStudy | null>(null);
   const [studyPly, setStudyPly] = useState<number>(0);
+
+  // Puzzle Survival (3-Strikes & Sudden Death Escalator)
+  const survivalPool = useMemo(() => [...PUZZLES].sort((a, b) => a.rating - b.rating), []);
+  const [survivalMode, setSurvivalMode] = useState<'3life' | 'suddendeath'>('3life');
+  const [survivalPhase, setSurvivalPhase] = useState<'ready' | 'running' | 'done'>('ready');
+  const [survivalIdx, setSurvivalIdx] = useState(0);
+  const [survivalStep, setSurvivalStep] = useState(0);
+  const [survivalFen, setSurvivalFen] = useState(survivalPool[0]?.fen ?? PUZZLES[0].fen);
+  const [survivalLastMove, setSurvivalLastMove] = useState<{ from: string; to: string } | null>(null);
+  const [survivalScore, setSurvivalScore] = useState(0);
+  const [survivalLives, setSurvivalLives] = useState(3);
+  const [survivalFlash, setSurvivalFlash] = useState<'correct' | 'wrong' | null>(null);
+  const activeSurvivalPuzzle: PuzzleItem = survivalPool[survivalIdx % survivalPool.length] ?? PUZZLES[0];
 
   // Standard Puzzle state
   const filteredPuzzles = PUZZLES.filter((p) =>
@@ -248,6 +259,22 @@ export const LearnView: React.FC<LearnViewProps> = ({
     [allLessons, hapticsEnabled, soundEnabled]
   );
 
+  const startSurvivalSession = useCallback(
+    (mode: '3life' | 'suddendeath') => {
+      setSurvivalMode(mode);
+      setSurvivalPhase('running');
+      setSurvivalLives(mode === '3life' ? 3 : 1);
+      setSurvivalScore(0);
+      setSurvivalIdx(0);
+      setSurvivalStep(0);
+      setSurvivalFen(survivalPool[0]?.fen ?? PUZZLES[0].fen);
+      setSurvivalLastMove(null);
+      setSurvivalFlash(null);
+      triggerHaptic('ui', hapticsEnabled, soundEnabled);
+    },
+    [hapticsEnabled, soundEnabled, survivalPool]
+  );
+
   const startRushSession = useCallback(
     (axisInfo: { key: string; label: string } | null) => {
       const pool = axisInfo ? getPuzzlesForAxis(axisInfo.key) : PUZZLES;
@@ -278,6 +305,9 @@ export const LearnView: React.FC<LearnViewProps> = ({
     setActiveLab('none');
     setActiveTrap(null);
     setSubTab(initialFocus.tab);
+    if (initialFocus.tab === 'modules') {
+      setPathSection('lessons');
+    }
     if (initialFocus.lessonId) {
       openLessonById(initialFocus.lessonId);
     } else if (initialFocus.tab === 'rush' && initialFocus.axisKey && initialFocus.axisLabel) {
@@ -471,6 +501,73 @@ export const LearnView: React.FC<LearnViewProps> = ({
         setRushStep(nextStep + 1);
       }
     }, 170);
+
+    return true;
+  };
+
+  const handleSurvivalMove = (from: string, to: string, promotion?: PieceType): boolean => {
+    if (survivalPhase !== 'running') return false;
+    const chess = new Chess(survivalFen);
+    let played = null;
+    try {
+      played = chess.move({ from, to, promotion: promotion ?? 'q' });
+    } catch {
+      played = null;
+    }
+    if (!played) return false;
+
+    const expectedSan = activeSurvivalPuzzle.solutionSan[survivalStep];
+    if (played.san !== expectedSan) {
+      triggerHaptic('error', hapticsEnabled, soundEnabled);
+      setSurvivalFlash('wrong');
+      onPuzzleResult(false, activeSurvivalPuzzle.rating);
+
+      if (survivalLives <= 1) {
+        setSurvivalLives(0);
+        setSurvivalPhase('done');
+        onSurvivalFinished?.(survivalScore);
+      } else {
+        setSurvivalLives((l) => l - 1);
+        window.setTimeout(() => setSurvivalFlash(null), 320);
+      }
+      return false;
+    }
+
+    triggerHaptic(played.captured ? 'capture' : 'move', hapticsEnabled, soundEnabled);
+    setSurvivalFen(chess.fen());
+    setSurvivalLastMove({ from: played.from, to: played.to });
+
+    const nextStep = survivalStep + 1;
+    if (nextStep >= activeSurvivalPuzzle.solutionSan.length) {
+      const nextScore = survivalScore + 1;
+      setSurvivalScore(nextScore);
+      setSurvivalFlash('correct');
+      onPuzzleResult(true, activeSurvivalPuzzle.rating);
+      triggerHaptic(nextScore % 5 === 0 ? 'brilliancy' : 'win', hapticsEnabled, soundEnabled);
+
+      window.setTimeout(() => {
+        setSurvivalFlash(null);
+        const nextIdx = (survivalIdx + 1) % survivalPool.length;
+        setSurvivalIdx(nextIdx);
+        setSurvivalStep(0);
+        setSurvivalFen(survivalPool[nextIdx].fen);
+        setSurvivalLastMove(null);
+      }, 210);
+      return true;
+    }
+
+    setSurvivalStep(nextStep);
+    window.setTimeout(() => {
+      const replySan = activeSurvivalPuzzle.solutionSan[nextStep];
+      const replyChess = new Chess(chess.fen());
+      const rep = replyChess.move(replySan);
+      if (rep) {
+        triggerHaptic('move', hapticsEnabled, soundEnabled);
+        setSurvivalFen(replyChess.fen());
+        setSurvivalLastMove({ from: rep.from, to: rep.to });
+        setSurvivalStep(nextStep + 1);
+      }
+    }, 180);
 
     return true;
   };
@@ -714,29 +811,16 @@ export const LearnView: React.FC<LearnViewProps> = ({
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
           <div className="w-full max-w-[380px] mx-auto">
-            {visualMode === '3d' ? (
-              <Board3D
-                fen={currentFen}
-                orientation={activeStudy.perspective}
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                cameraPreset={cameraPreset}
-                interactive={false}
-                lastMove={currentNode ? { from: currentNode.from, to: currentNode.to } : null}
-                onMove={() => false}
-              />
-            ) : (
-              <Board2D
-                fen={currentFen}
-                orientation={activeStudy.perspective}
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                showCoordinates={showCoordinates}
-                interactive={false}
-                lastMove={currentNode ? { from: currentNode.from, to: currentNode.to } : null}
-                onMove={() => false}
-              />
-            )}
+            <Board2D
+              fen={currentFen}
+              orientation={activeStudy.perspective}
+              pieceStyle={pieceStyle}
+              luxuryFinish={luxuryFinish}
+              showCoordinates={showCoordinates}
+              interactive={false}
+              lastMove={currentNode ? { from: currentNode.from, to: currentNode.to } : null}
+              onMove={() => false}
+            />
           </div>
 
           <div className="grid grid-cols-4 gap-2 max-w-[380px] mx-auto">
@@ -813,10 +897,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
                     key={node.ply}
                     type="button"
                     onClick={() => stepTo(node.ply)}
-                    className={`flex items-center justify-between px-2.5 py-2 rounded-xl text-xs border transition-all ${
+                    className={`flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition-all ${
                       active
-                        ? 'bg-white text-black border-white font-black'
-                        : 'bg-black/55 text-white border-white/14 hover:border-white/40 font-extrabold'
+                        ? 'bg-white text-black font-black shadow-sm'
+                        : 'bg-black/55 text-white hover:bg-black/75 font-extrabold'
                     }`}
                   >
                     <span className="font-mono-tabular">
@@ -869,31 +953,17 @@ export const LearnView: React.FC<LearnViewProps> = ({
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
           <div className="w-full max-w-[380px] mx-auto">
-            {visualMode === '3d' ? (
-              <Board3D
-                fen={lessonFen}
-                orientation={activeLesson.playerColor}
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                cameraPreset={cameraPreset}
-                interactive={!isFinished}
-                lastMove={lessonLastMove}
-                highlightSquares={!isFinished ? currentStep.highlightSquares : []}
-                onMove={handleLessonMove}
-              />
-            ) : (
-              <Board2D
-                fen={lessonFen}
-                orientation={activeLesson.playerColor}
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                showCoordinates={showCoordinates}
-                interactive={!isFinished}
-                lastMove={lessonLastMove}
-                highlightSquares={!isFinished ? currentStep.highlightSquares : []}
-                onMove={handleLessonMove}
-              />
-            )}
+            <Board2D
+              fen={lessonFen}
+              orientation={activeLesson.playerColor}
+              pieceStyle={pieceStyle}
+              luxuryFinish={luxuryFinish}
+              showCoordinates={showCoordinates}
+              interactive={!isFinished}
+              lastMove={lessonLastMove}
+              highlightSquares={!isFinished ? currentStep.highlightSquares : []}
+              onMove={handleLessonMove}
+            />
           </div>
 
           <div className="luxury-card rounded-2xl p-4 space-y-2.5">
@@ -923,7 +993,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <p className="text-sm font-black text-white leading-snug">{currentStep.instruction}</p>
                 <p className="text-xs font-extrabold text-zinc-300 leading-relaxed">{currentStep.conceptNote}</p>
                 {lessonFeedback && (
-                  <p className="text-xs font-black text-white pt-2 border-t border-white/14">
+                  <p className="text-xs font-black text-white pt-2">
                     {lessonFeedback}
                   </p>
                 )}
@@ -966,31 +1036,17 @@ export const LearnView: React.FC<LearnViewProps> = ({
 
           <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
             <div className="w-full max-w-[380px] mx-auto">
-              {visualMode === '3d' ? (
-                <Board3D
-                  fen={trapFen}
-                  orientation={activeTrap.side}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  cameraPreset={cameraPreset}
-                  interactive={!finished}
-                  lastMove={trapLastMove}
-                  highlightSquares={!finished ? step.highlightSquares : []}
-                  onMove={handleTrapMove}
-                />
-              ) : (
-                <Board2D
-                  fen={trapFen}
-                  orientation={activeTrap.side}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  showCoordinates={showCoordinates}
-                  interactive={!finished}
-                  lastMove={trapLastMove}
-                  highlightSquares={!finished ? step.highlightSquares : []}
-                  onMove={handleTrapMove}
-                />
-              )}
+              <Board2D
+                fen={trapFen}
+                orientation={activeTrap.side}
+                pieceStyle={pieceStyle}
+                luxuryFinish={luxuryFinish}
+                showCoordinates={showCoordinates}
+                interactive={!finished}
+                lastMove={trapLastMove}
+                highlightSquares={!finished ? step.highlightSquares : []}
+                onMove={handleTrapMove}
+              />
             </div>
 
             <div className="luxury-card rounded-2xl p-4 space-y-2.5">
@@ -1020,7 +1076,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   <p className="text-sm font-black text-white leading-snug">{step.instruction}</p>
                   <p className="text-xs font-extrabold text-zinc-300 leading-relaxed">{step.note}</p>
                   {trapFeedback && (
-                    <p className="text-xs font-black text-white pt-2 border-t border-white/14">
+                    <p className="text-xs font-black text-white pt-2">
                       {trapFeedback}
                     </p>
                   )}
@@ -1050,7 +1106,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-3">
-          <div className="rounded-2xl obsidian-glass-card p-4 space-y-1.5 border border-white/22">
+          <div className="rounded-2xl obsidian-glass-card p-4 space-y-1.5">
             <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300 font-black">
               Survival & Counter-Gambits
             </span>
@@ -1069,7 +1125,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 key={trap.id}
                 type="button"
                 onClick={() => openTrapScenario(trap)}
-                className="w-full luxury-card rounded-2xl p-4 text-left hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150 space-y-2"
+                className="w-full luxury-card rounded-2xl p-4 text-left hover:bg-black/70 active:scale-[0.985] transition-transform transition-colors duration-150 space-y-2"
               >
                 <div className="flex items-center justify-between text-[11px] font-extrabold text-zinc-300">
                   <span>
@@ -1117,67 +1173,35 @@ export const LearnView: React.FC<LearnViewProps> = ({
           </div>
 
           <div className="w-full max-w-[380px] mx-auto">
-            {visualMode === '3d' ? (
-              <Board3D
-                fen={drill.fen}
-                orientation="w"
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                cameraPreset={cameraPreset}
-                interactive={false}
-                allowEmptySquareTap={visStatus !== 'solved'}
-                highlightSquares={
-                  visStatus === 'solved'
-                    ? [drill.targetSquare]
-                    : visTappedSquare
-                      ? [visTappedSquare]
-                      : []
+            <Board2D
+              fen={drill.fen}
+              orientation="w"
+              pieceStyle={pieceStyle}
+              luxuryFinish={luxuryFinish}
+              showCoordinates={showCoordinates}
+              interactive={false}
+              allowEmptySquareTap={visStatus !== 'solved'}
+              highlightSquares={
+                visStatus === 'solved'
+                  ? [drill.targetSquare]
+                  : visTappedSquare
+                    ? [visTappedSquare]
+                    : []
+              }
+              onMove={() => false}
+              onSelectSquare={(sq) => {
+                if (!sq || visStatus === 'solved') return;
+                setVisTappedSquare(sq);
+                if (sq === drill.targetSquare) {
+                  setVisStatus('solved');
+                  triggerHaptic('win', hapticsEnabled, soundEnabled);
+                  onVisualizationSolved?.();
+                } else {
+                  setVisStatus('wrong');
+                  triggerHaptic('error', hapticsEnabled, soundEnabled);
                 }
-                onMove={() => false}
-                onSelectSquare={(sq) => {
-                  if (!sq || visStatus === 'solved') return;
-                  setVisTappedSquare(sq);
-                  if (sq === drill.targetSquare) {
-                    setVisStatus('solved');
-                    triggerHaptic('win', hapticsEnabled, soundEnabled);
-                    onVisualizationSolved?.();
-                  } else {
-                    setVisStatus('wrong');
-                    triggerHaptic('error', hapticsEnabled, soundEnabled);
-                  }
-                }}
-              />
-            ) : (
-              <Board2D
-                fen={drill.fen}
-                orientation="w"
-                pieceStyle={pieceStyle}
-                luxuryFinish={luxuryFinish}
-                showCoordinates={showCoordinates}
-                interactive={false}
-                allowEmptySquareTap={visStatus !== 'solved'}
-                highlightSquares={
-                  visStatus === 'solved'
-                    ? [drill.targetSquare]
-                    : visTappedSquare
-                      ? [visTappedSquare]
-                      : []
-                }
-                onMove={() => false}
-                onSelectSquare={(sq) => {
-                  if (!sq || visStatus === 'solved') return;
-                  setVisTappedSquare(sq);
-                  if (sq === drill.targetSquare) {
-                    setVisStatus('solved');
-                    triggerHaptic('win', hapticsEnabled, soundEnabled);
-                    onVisualizationSolved?.();
-                  } else {
-                    setVisStatus('wrong');
-                    triggerHaptic('error', hapticsEnabled, soundEnabled);
-                  }
-                }}
-              />
-            )}
+              }}
+            />
           </div>
 
           <div className="luxury-card rounded-2xl p-4 space-y-2.5">
@@ -1236,7 +1260,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-3">
-          <div className="rounded-2xl obsidian-glass-card p-4 space-y-1.5 border border-white/22">
+          <div className="rounded-2xl obsidian-glass-card p-4 space-y-1.5">
             <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300 font-black">
               Engine Mastery Gauntlet
             </span>
@@ -1306,10 +1330,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
               dailyStartRef.current = Date.now();
               setSubTab('daily');
             }}
-            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               subTab === 'daily'
-                ? 'bg-white text-black border-white'
-                : 'bg-black/55 text-white border-white/25 hover:bg-white hover:text-black'
+                ? 'bg-[#EAD5A8] text-[#09090B] shadow-sm'
+                : 'bg-black/55 text-[#E5D3AE] hover:bg-[#EAD5A8] hover:text-[#09090B]'
             }`}
           >
             <Calendar className="w-3 h-3" />
@@ -1317,15 +1341,14 @@ export const LearnView: React.FC<LearnViewProps> = ({
           </button>
         </div>
 
-        {/* Organized 5-Tab Academy Navigation with Sliding Platinum Pill */}
-        <div className="grid grid-cols-5 gap-1 p-1 bg-black/55 rounded-xl border border-white/16 relative">
+        {/* Streamlined 4-Tab Academy Navigation with Champagne-Gold Pill */}
+        <div className="grid grid-cols-4 gap-1 p-1 bg-black/55 rounded-xl relative">
           {(
             [
-              { id: 'modules', label: 'Path', Icon: Compass },
-              { id: 'weakness', label: 'Coach', Icon: Target },
-              { id: 'masters', label: 'Masters', Icon: Crown },
-              { id: 'puzzles', label: 'Puzzles', Icon: Puzzle },
+              { id: 'survival', label: 'Survival', Icon: Puzzle },
               { id: 'rush', label: 'Rush', Icon: Zap },
+              { id: 'weakness', label: 'Coach', Icon: Target },
+              { id: 'modules', label: 'Path', Icon: Compass },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = subTab === id;
@@ -1334,15 +1357,15 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setSubTab(id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[10.5px] font-black active:scale-95 transition-colors duration-150 ${
-                  active ? 'text-black' : 'text-zinc-300 hover:text-white'
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[10.5px] font-bold active:scale-95 transition-colors duration-150 ${
+                  active ? 'text-[#09090B]' : 'text-zinc-300 hover:text-[#EAD5A8]'
                 }`}
               >
                 {active && (
                   <motion.div
                     layoutId="academy-tab-pill"
                     transition={{ type: 'spring', stiffness: 560, damping: 38, mass: 0.55 }}
-                    className="absolute inset-0 bg-white rounded-lg shadow-md"
+                    className="absolute inset-0 bg-[#EAD5A8] rounded-lg shadow-md"
                   />
                 )}
                 <Icon className="w-3.5 h-3.5 relative z-10" />
@@ -1352,23 +1375,50 @@ export const LearnView: React.FC<LearnViewProps> = ({
           })}
         </div>
 
-        {/* Skill Filter Bar for Puzzles & Curriculum Path */}
-        {(subTab === 'puzzles' || subTab === 'modules') && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(['All', 'Beginner', 'Intermediate', 'Advanced', 'Pro'] as const).map((lvl) => (
-              <button
-                key={lvl}
-                type="button"
-                onClick={() => handleSelectFilter(lvl)}
-                className={`px-3 py-1 rounded-lg text-xs font-black whitespace-nowrap shrink-0 border active:scale-95 transition-transform transition-colors duration-150 ${
-                  levelFilter === lvl
-                    ? 'bg-white text-black border-white'
-                    : 'bg-black/55 text-zinc-200 border-white/18 hover:border-white/45 hover:text-white'
-                }`}
-              >
-                {lvl}
-              </button>
-            ))}
+        {/* Sub-Switcher Inside Path: Curriculum / Classics / Masters */}
+        {subTab === 'modules' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-1 p-1 bg-black/45 rounded-xl">
+              {(
+                [
+                  { id: 'lessons', label: 'Lessons & Labs' },
+                  { id: 'puzzles', label: 'Puzzle Set' },
+                  { id: 'masters', label: 'GM Studies' },
+                ] as const
+              ).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPathSection(id)}
+                  className={`py-1.5 rounded-lg text-[10.5px] font-bold transition-colors ${
+                    pathSection === id
+                      ? 'bg-[#EAD5A8]/20 text-[#EAD5A8]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {pathSection !== 'masters' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {(['All', 'Beginner', 'Intermediate', 'Advanced', 'Pro'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => handleSelectFilter(lvl)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 active:scale-95 transition-transform transition-colors duration-150 ${
+                      levelFilter === lvl
+                        ? 'bg-[#EAD5A8] text-[#09090B] shadow-sm'
+                        : 'bg-black/55 text-zinc-200 hover:bg-black/75 hover:text-white'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1376,8 +1426,179 @@ export const LearnView: React.FC<LearnViewProps> = ({
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3.5">
         <AnimatePresence mode="wait" initial={false}>
-        {/* TAB 1: ORGANIZED CURRICULUM PATH */}
-        {subTab === 'modules' && (
+        {/* TAB 1: PUZZLE SURVIVAL (3-STRIKES & SUDDEN DEATH ESCALATOR) */}
+        {subTab === 'survival' && (
+          <motion.div
+            key="survival"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4, transition: { duration: 0.09 } }}
+            transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-3 gpu-layer"
+          >
+            {survivalPhase === 'ready' && (
+              <div className="luxury-card rounded-2xl p-5 space-y-4">
+                <div>
+                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#DFC083] font-bold">
+                    Endless Escalator · 640 → 2350 ELO
+                  </span>
+                  <h3 className="font-display text-2xl font-bold text-[#F5EFE3] mt-1">
+                    Puzzle Survival
+                  </h3>
+                  <p className="text-xs font-medium text-zinc-300 leading-relaxed mt-1.5">
+                    Conquer rising tactical combinations one after another without a clock. Three strikes or one mistake in Sudden Death ends your run.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-black/60 p-3">
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-400 font-bold">
+                      Survival Best
+                    </span>
+                    <span className="block text-xl font-mono-tabular font-bold text-[#EAD5A8] mt-0.5">
+                      {survivalBestScore}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-black/60 p-3">
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-400 font-bold">
+                      Puzzle ELO
+                    </span>
+                    <span className="block text-xl font-mono-tabular font-bold text-white mt-0.5">
+                      {puzzleElo}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => startSurvivalSession('3life')}
+                    className="h-12 rounded-2xl platinum-cta text-xs font-bold tracking-wide flex items-center justify-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>3-Strikes Run</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startSurvivalSession('suddendeath')}
+                    className="h-12 rounded-2xl obsidian-cta text-xs font-bold tracking-wide flex items-center justify-center gap-1.5"
+                  >
+                    <Crown className="w-3.5 h-3.5 text-[#DFC083]" />
+                    <span>Sudden Death</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {survivalPhase === 'running' && (
+              <>
+                <div className="flex items-center justify-between luxury-card rounded-2xl px-4 py-2.5">
+                  <div className="min-w-0 pr-2">
+                    <span className="text-[10px] uppercase tracking-[0.14em] text-[#DFC083] font-bold block">
+                      {survivalMode === 'suddendeath' ? 'Sudden Death' : '3-Strikes'} · Rated {activeSurvivalPuzzle.rating}
+                    </span>
+                    <span className="text-xs font-bold text-white truncate block">
+                      {activeSurvivalPuzzle.title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-1" aria-label={`${survivalLives} lives remaining`}>
+                      {Array.from({ length: survivalMode === '3life' ? 3 : 1 }).map((_, idx) => (
+                        <span
+                          key={idx}
+                          className={`w-2.5 h-2.5 rounded-full transition-all ${
+                            idx < survivalLives
+                              ? 'bg-[#EAD5A8] shadow-[0_0_8px_rgba(234,213,168,0.65)]'
+                              : 'bg-zinc-800'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="px-3 py-1 rounded-xl bg-black/65 font-mono-tabular text-sm font-bold text-[#EAD5A8]">
+                      {survivalScore}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className={`w-full max-w-[380px] mx-auto transition-all duration-150 ${
+                    survivalFlash === 'correct'
+                      ? 'brightness-110'
+                      : survivalFlash === 'wrong'
+                        ? 'opacity-75'
+                        : ''
+                  }`}
+                >
+                  <Board2D
+                    fen={survivalFen}
+                    orientation={new Chess(activeSurvivalPuzzle.fen).turn()}
+                    pieceStyle={pieceStyle}
+                    luxuryFinish={luxuryFinish}
+                    showCoordinates={showCoordinates}
+                    interactive={true}
+                    lastMove={survivalLastMove}
+                    onMove={handleSurvivalMove}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-medium text-zinc-200">
+                    {new Chess(survivalFen).turn() === 'w' ? 'White to move' : 'Black to move'} ·{' '}
+                    <span className="text-[#DFC083]">{activeSurvivalPuzzle.theme}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSurvivalPhase('done');
+                      onSurvivalFinished?.(survivalScore);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-black/65 text-xs font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] transition-colors"
+                  >
+                    End Run
+                  </button>
+                </div>
+              </>
+            )}
+
+            {survivalPhase === 'done' && (
+              <div className="luxury-card rounded-2xl p-5 text-center space-y-4">
+                <div>
+                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#DFC083] font-bold">
+                    {survivalMode === 'suddendeath' ? 'Sudden Death Ended' : 'Survival Complete'}
+                  </span>
+                  <p className="text-4xl font-mono-tabular font-bold text-[#EAD5A8] mt-1">
+                    {survivalScore}
+                  </p>
+                  <p className="text-xs font-medium text-zinc-300 mt-1">
+                    Tactics cleared · Best record{' '}
+                    <span className="font-mono-tabular font-bold text-white">
+                      {Math.max(survivalBestScore, survivalScore)}
+                    </span>
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => startSurvivalSession(survivalMode)}
+                    className="h-11 rounded-xl platinum-cta text-xs font-bold"
+                  >
+                    Survive Again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSurvivalPhase('ready')}
+                    className="h-11 rounded-xl bg-black/60 text-xs font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] transition-colors"
+                  >
+                    Mode Select
+                  </button>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {/* TAB 4: ORGANIZED CURRICULUM PATH + CLASSICS & MASTERS */}
+        {subTab === 'modules' && pathSection === 'lessons' && (
           <motion.div
             key="modules"
             initial={{ opacity: 0, y: 6 }}
@@ -1387,7 +1608,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
             className="space-y-4 gpu-layer"
           >
             {/* Curriculum Mastery Overview + Adaptive Next Step */}
-            <div className="rounded-2xl obsidian-glass-card p-4 space-y-3 border border-white/22">
+            <div className="rounded-2xl obsidian-glass-card p-4 space-y-3">
               <div className="flex items-baseline justify-between gap-2">
                 <div>
                   <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300 font-black">
@@ -1402,7 +1623,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 </span>
               </div>
 
-              <div className="h-2 w-full rounded-full bg-black/65 border border-white/14 overflow-hidden">
+              <div className="h-2 w-full rounded-full bg-black/65 overflow-hidden">
                 <div
                   className="h-full bg-white transition-all duration-500"
                   style={{ width: `${Math.max(4, curriculumProgress.pct)}%` }}
@@ -1421,7 +1642,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSubTab('weakness')}
-                  className="h-10 rounded-xl bg-black/60 border border-white/25 text-white text-xs font-black flex items-center justify-center gap-1.5 hover:bg-white/15 transition-colors px-2"
+                  className="h-10 rounded-xl bg-black/60 text-white text-xs font-black flex items-center justify-center gap-1.5 hover:bg-white/15 transition-colors px-2"
                 >
                   <Target className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">
@@ -1439,7 +1660,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   triggerHaptic('ui', hapticsEnabled, soundEnabled);
                   setActiveLab('traps');
                 }}
-                className="luxury-card rounded-2xl p-3 text-left hover:border-white/45 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
+                className="luxury-card rounded-2xl p-3 text-left hover:bg-black/70 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
               >
                 <ShieldAlert className="w-4 h-4 text-white" />
                 <p className="text-xs font-black text-white leading-tight">Traps Lab</p>
@@ -1455,7 +1676,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   setVisTappedSquare(null);
                   setActiveLab('visualization');
                 }}
-                className="luxury-card rounded-2xl p-3 text-left hover:border-white/45 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
+                className="luxury-card rounded-2xl p-3 text-left hover:bg-black/70 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
               >
                 <Eye className="w-4 h-4 text-white" />
                 <p className="text-xs font-black text-white leading-tight">Visualize</p>
@@ -1469,7 +1690,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   triggerHaptic('ui', hapticsEnabled, soundEnabled);
                   setActiveLab('bosses');
                 }}
-                className="luxury-card rounded-2xl p-3 text-left hover:border-white/45 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
+                className="luxury-card rounded-2xl p-3 text-left hover:bg-black/70 active:scale-[0.97] transition-transform transition-colors duration-150 space-y-1"
               >
                 <Swords className="w-4 h-4 text-white" />
                 <p className="text-xs font-black text-white leading-tight">Endgames</p>
@@ -1498,7 +1719,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                     </div>
                     <h3 className="text-sm font-black text-white">{mod.title}</h3>
                     <p className="text-xs font-extrabold text-zinc-300 mt-0.5">{mod.subtitle}</p>
-                    <div className="h-1.5 w-full rounded-full bg-black/65 border border-white/14 overflow-hidden mt-2">
+                    <div className="h-1.5 w-full rounded-full bg-black/65 overflow-hidden mt-2">
                       <div
                         className="h-full bg-white transition-[width] duration-200 ease-out"
                         style={{ width: `${modPct}%` }}
@@ -1514,10 +1735,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
                           key={lesson.id}
                           type="button"
                           onClick={() => openLesson(lesson)}
-                          className={`w-full flex items-center justify-between p-3 rounded-xl border text-left active:scale-[0.985] transition-transform transition-colors duration-150 ${
+                          className={`w-full flex items-center justify-between p-3 rounded-xl text-left active:scale-[0.985] transition-transform transition-colors duration-150 ${
                             done
-                              ? 'bg-white/12 border-white/35 hover:border-white'
-                              : 'bg-black/55 hover:bg-black/75 border-white/14 hover:border-white/35'
+                              ? 'bg-white/12 hover:bg-white/18'
+                              : 'bg-black/55 hover:bg-black/75'
                           }`}
                         >
                           <div className="min-w-0 pr-3">
@@ -1554,7 +1775,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
             className="space-y-4 gpu-layer"
           >
             {/* Hero Diagnosis Card */}
-            <div className="rounded-2xl obsidian-glass-card p-4 space-y-3 border border-white/22">
+            <div className="rounded-2xl obsidian-glass-card p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300 font-black">
@@ -1568,7 +1789,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   </p>
                 </div>
                 {weaknessReport.hasMatchData && (
-                  <div className="w-11 h-11 rounded-xl bg-[#EFEFF5] border border-white/40 p-1.5 shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#EFEFF5] shadow-sm p-1.5 shrink-0">
                     <ChessPiece2D
                       type={weaknessReport.weakestPiece.piece}
                       color="b"
@@ -1579,7 +1800,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 )}
               </div>
 
-              <p className="text-xs font-extrabold text-zinc-200 leading-relaxed border-t border-white/14 pt-2.5">
+              <p className="text-xs font-extrabold text-zinc-200 leading-relaxed pt-1">
                 {weaknessReport.coachingAdvice}
               </p>
 
@@ -1601,7 +1822,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       label: weaknessReport.recommendedAxisLabel,
                     });
                   }}
-                  className="h-10 rounded-xl bg-black/60 border border-white/25 text-white text-xs font-black flex items-center justify-center gap-1.5 hover:bg-white/15 transition-colors px-2"
+                  className="h-10 rounded-xl bg-black/60 text-white text-xs font-black flex items-center justify-center gap-1.5 hover:bg-white/15 transition-colors px-2"
                 >
                   <Zap className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">60s {weaknessReport.recommendedAxisLabel}</span>
@@ -1625,44 +1846,27 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setWeakDrillShowHint((h) => !h)}
-                    className="px-2.5 py-1 rounded-lg bg-black/60 border border-white/20 text-[11px] font-black text-white shrink-0 hover:bg-white hover:text-black transition-colors"
+                    className="px-2.5 py-1 rounded-lg bg-black/60 text-[11px] font-black text-white shrink-0 hover:bg-white hover:text-black transition-colors"
                   >
                     {weakDrillShowHint ? 'Hide Hint' : 'Hint'}
                   </button>
                 </div>
 
                 <div className="w-full max-w-[360px] mx-auto">
-                  {visualMode === '3d' ? (
-                    <Board3D
-                      fen={weakDrillFen || activeWeakDrill.fenBefore}
-                      orientation={activeWeakDrill.playerColor}
-                      pieceStyle={pieceStyle}
-                      luxuryFinish={luxuryFinish}
-                      cameraPreset={cameraPreset}
-                      interactive={weakDrillStatus !== 'solved'}
-                      highlightSquares={
-                        weakDrillShowHint
-                          ? [activeWeakDrill.bestMoveFrom, activeWeakDrill.bestMoveTo]
-                          : []
-                      }
-                      onMove={handleWeakDrillMove}
-                    />
-                  ) : (
-                    <Board2D
-                      fen={weakDrillFen || activeWeakDrill.fenBefore}
-                      orientation={activeWeakDrill.playerColor}
-                      pieceStyle={pieceStyle}
-                      luxuryFinish={luxuryFinish}
-                      showCoordinates={showCoordinates}
-                      interactive={weakDrillStatus !== 'solved'}
-                      highlightSquares={
-                        weakDrillShowHint
-                          ? [activeWeakDrill.bestMoveFrom, activeWeakDrill.bestMoveTo]
-                          : []
-                      }
-                      onMove={handleWeakDrillMove}
-                    />
-                  )}
+                  <Board2D
+                    fen={weakDrillFen || activeWeakDrill.fenBefore}
+                    orientation={activeWeakDrill.playerColor}
+                    pieceStyle={pieceStyle}
+                    luxuryFinish={luxuryFinish}
+                    showCoordinates={showCoordinates}
+                    interactive={weakDrillStatus !== 'solved'}
+                    highlightSquares={
+                      weakDrillShowHint
+                        ? [activeWeakDrill.bestMoveFrom, activeWeakDrill.bestMoveTo]
+                        : []
+                    }
+                    onMove={handleWeakDrillMove}
+                  />
                 </div>
 
                 <div className="space-y-2">
@@ -1688,7 +1892,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                         setWeakDrillStatus('solving');
                         setWeakDrillShowHint(false);
                       }}
-                      className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black transition-colors"
+                      className="h-10 rounded-xl bg-black/60 text-xs font-black text-white hover:bg-white hover:text-black transition-colors"
                     >
                       Reset Position
                     </button>
@@ -1697,7 +1901,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       onClick={() =>
                         setWeakDrillIdx((i) => (i + 1) % weaknessReport.weakPositions.length)
                       }
-                      className="h-10 rounded-xl bg-white text-black text-xs font-black hover:bg-zinc-200 transition-colors"
+                      className="h-10 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold hover:brightness-95 transition-all"
                     >
                       Next Mistake →
                     </button>
@@ -1706,8 +1910,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
               </div>
             ) : (
               <div className="luxury-card rounded-2xl p-4">
-                <h4 className="text-xs font-black text-white">Custom Mistake Trainer</h4>
-                <p className="text-xs font-extrabold text-zinc-300 mt-1 leading-relaxed">
+                <h4 className="text-xs font-bold text-white">Custom Mistake Trainer</h4>
+                <p className="text-xs font-medium text-zinc-300 mt-1 leading-relaxed">
                   Once you finish a match with inaccuracies or blunders, SixtyFour automatically queues those exact board positions here so you can replay and master them.
                 </p>
               </div>
@@ -1716,10 +1920,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
             {/* Curated Piece Mastery Special Teaching */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-0.5">
-                <h4 className="text-xs font-black uppercase tracking-[0.12em] text-white">
+                <h4 className="text-xs font-bold uppercase tracking-[0.12em] text-[#DFC083]">
                   Piece-Specific Special Teaching
                 </h4>
-                <span className="text-[11px] font-extrabold text-zinc-300">Targeted Drills</span>
+                <span className="text-[11px] font-medium text-zinc-300">Targeted Drills</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {PIECE_CURATED_LESSONS.map((item) => {
@@ -1734,10 +1938,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       key={item.piece}
                       type="button"
                       onClick={() => openLessonById(item.lessonId)}
-                      className={`p-3 rounded-2xl border text-left active:scale-[0.98] transition-transform transition-colors duration-150 flex flex-col justify-between gap-2 ${
+                      className={`p-3 rounded-2xl text-left active:scale-[0.98] transition-transform transition-colors duration-150 flex flex-col justify-between gap-2 ${
                         isWeakest
-                          ? 'bg-white text-black border-white shadow-lg'
-                          : 'luxury-card text-white hover:border-white/45'
+                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-lg'
+                          : 'luxury-card text-white hover:bg-black/70'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1750,18 +1954,18 @@ export const LearnView: React.FC<LearnViewProps> = ({
                           />
                         </div>
                         <span
-                          className={`text-[10.5px] font-mono-tabular font-black ${
-                            isWeakest ? 'text-black' : 'text-zinc-200'
+                          className={`text-[10.5px] font-mono-tabular font-bold ${
+                            isWeakest ? 'text-[#09090B]' : 'text-zinc-200'
                           }`}
                         >
                           {stat && stat.moves > 0 ? `${stat.accuracy}% Acc` : done ? 'Done ✓' : 'Drill'}
                         </span>
                       </div>
                       <div>
-                        <p className="text-xs font-black leading-tight">{item.title}</p>
+                        <p className="text-xs font-bold leading-tight">{item.title}</p>
                         <p
-                          className={`text-[10.5px] font-extrabold mt-0.5 leading-snug ${
-                            isWeakest ? 'text-zinc-700' : 'text-zinc-300'
+                          className={`text-[10.5px] font-medium mt-0.5 leading-snug ${
+                            isWeakest ? 'text-zinc-800' : 'text-zinc-300'
                           }`}
                         >
                           {isWeakest ? 'Priority Fix · ' : ''}
@@ -1776,8 +1980,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
           </motion.div>
         )}
 
-        {/* TAB 3: GRANDMASTER MASTERCLASSES */}
-        {subTab === 'masters' && (
+        {/* GRANDMASTER MASTERCLASSES (UNDER PATH -> GM STUDIES) */}
+        {subTab === 'modules' && pathSection === 'masters' && (
           <motion.div
             key="masters"
             initial={{ opacity: 0, y: 6 }}
@@ -1786,7 +1990,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
             transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
             className="space-y-4 gpu-layer"
           >
-            <p className="text-xs font-extrabold text-zinc-200 px-0.5">
+            <p className="text-xs font-medium text-zinc-200 px-0.5">
               Organized by discipline: Openings, Critical Brilliancies, and Endgame Precision.
             </p>
             {(['Opening Mastery', 'Critical Moves', 'Endgame Art'] as const).map((cat) => {
@@ -1794,7 +1998,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
               if (items.length === 0) return null;
               return (
                 <div key={cat} className="space-y-2">
-                  <h3 className="text-[11px] font-black uppercase tracking-[0.14em] text-white px-0.5">
+                  <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#DFC083] px-0.5">
                     {cat}
                   </h3>
                   {items.map((study) => {
@@ -1812,22 +2016,22 @@ export const LearnView: React.FC<LearnViewProps> = ({
                           setStudyPly(0);
                           triggerHaptic('ui', hapticsEnabled, soundEnabled);
                         }}
-                        className="w-full luxury-card rounded-2xl p-4 text-left hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150 space-y-2"
+                        className="w-full luxury-card rounded-2xl p-4 text-left hover:bg-black/70 active:scale-[0.985] transition-transform transition-colors duration-150 space-y-2"
                       >
-                        <div className="flex items-center justify-between text-[11px] font-extrabold text-zinc-300">
+                        <div className="flex items-center justify-between text-[11px] font-medium text-zinc-300">
                           <span>{study.opening}</span>
-                          <span className="font-mono-tabular text-white font-black">
+                          <span className="font-mono-tabular text-[#EAD5A8] font-bold">
                             {studied ? 'Studied ✓' : `${study.moves.length} moves`}
                           </span>
                         </div>
                         <div>
-                          <h4 className="text-sm font-black text-white">{study.title}</h4>
-                          <p className="text-[11px] font-extrabold text-zinc-300 mt-0.5">
+                          <h4 className="text-sm font-bold text-white">{study.title}</h4>
+                          <p className="text-[11px] font-medium text-zinc-300 mt-0.5">
                             {study.players} · {study.event}
                           </p>
                         </div>
-                        <p className="text-xs font-extrabold text-zinc-200 leading-relaxed">{study.summary}</p>
-                        <p className="text-[11px] font-black text-white pt-0.5">
+                        <p className="text-xs font-medium text-zinc-200 leading-relaxed">{study.summary}</p>
+                        <p className="text-[11px] font-bold text-[#EAD5A8] pt-0.5">
                           {criticalCount} key critical moves annotated →
                         </p>
                       </button>
@@ -1839,8 +2043,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
           </motion.div>
         )}
 
-        {/* TAB 4: TACTICAL PUZZLES */}
-        {subTab === 'puzzles' && (
+        {/* TACTICAL PUZZLES (UNDER PATH -> PUZZLE SET) */}
+        {subTab === 'modules' && pathSection === 'puzzles' && (
           <motion.div
             key="puzzles"
             initial={{ opacity: 0, y: 6 }}
@@ -1858,29 +2062,16 @@ export const LearnView: React.FC<LearnViewProps> = ({
             </div>
 
             <div className="w-full max-w-[380px] mx-auto">
-              {visualMode === '3d' ? (
-                <Board3D
-                  fen={puzzleFen}
-                  orientation={new Chess(activePuzzle.fen).turn()}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  cameraPreset={cameraPreset}
-                  interactive={puzzleStatus !== 'solved'}
-                  lastMove={puzzleLastMove}
-                  onMove={handlePuzzleMove}
-                />
-              ) : (
-                <Board2D
-                  fen={puzzleFen}
-                  orientation={new Chess(activePuzzle.fen).turn()}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  showCoordinates={showCoordinates}
-                  interactive={puzzleStatus !== 'solved'}
-                  lastMove={puzzleLastMove}
-                  onMove={handlePuzzleMove}
-                />
-              )}
+              <Board2D
+                fen={puzzleFen}
+                orientation={new Chess(activePuzzle.fen).turn()}
+                pieceStyle={pieceStyle}
+                luxuryFinish={luxuryFinish}
+                showCoordinates={showCoordinates}
+                interactive={puzzleStatus !== 'solved'}
+                lastMove={puzzleLastMove}
+                onMove={handlePuzzleMove}
+              />
             </div>
 
             <div className="luxury-card rounded-2xl p-4 space-y-2.5">
@@ -1908,7 +2099,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
               )}
 
               {showPuzzleHint && puzzleStatus !== 'solved' && (
-                <p className="text-xs font-extrabold text-zinc-200 leading-relaxed border-t border-white/14 pt-2">
+                <p className="text-xs font-extrabold text-zinc-200 leading-relaxed pt-1">
                   Hint: {activePuzzle.hintText}
                 </p>
               )}
@@ -1917,7 +2108,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowPuzzleHint((h) => !h)}
-                  className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1.5 transition-colors"
+                  className="h-10 rounded-xl bg-black/60 text-xs font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <HelpCircle className="w-3.5 h-3.5" />
                   <span>Hint</span>
@@ -1925,19 +2116,19 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <button
                   type="button"
                   onClick={() => loadPuzzle(activePuzzle)}
-                  className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1.5 transition-colors"
+                  className="h-10 rounded-xl bg-black/60 text-xs font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Retry</span>
                 </button>
-                <button
+                  <button
                   type="button"
                   onClick={() => {
                     const nextIdx = (puzzleIdx + 1) % filteredPuzzles.length;
                     setPuzzleIdx(nextIdx);
                     loadPuzzle(filteredPuzzles[nextIdx]);
                   }}
-                  className="h-10 rounded-xl bg-white text-black text-xs font-black hover:bg-zinc-200 transition-colors"
+                  className="h-10 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold hover:brightness-95 transition-all"
                 >
                   Next Puzzle
                 </button>
@@ -1959,32 +2150,32 @@ export const LearnView: React.FC<LearnViewProps> = ({
             {rushPhase === 'ready' && (
               <div className="luxury-card rounded-2xl p-5 space-y-4">
                 <div>
-                  <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300 font-black">
+                  <span className="text-[10px] uppercase tracking-[0.16em] text-[#DFC083] font-bold">
                     Offline Adrenaline Sprint
                   </span>
-                  <h3 className="font-display text-2xl font-black text-white mt-1">
+                  <h3 className="font-display text-2xl font-bold text-[#F5EFE3] mt-1">
                     90-Second Puzzle Rush
                   </h3>
-                  <p className="text-xs font-extrabold text-zinc-300 leading-relaxed mt-1.5">
+                  <p className="text-xs font-medium text-zinc-300 leading-relaxed mt-1.5">
                     Solve as many tactical positions as possible in 90 seconds. Clean first-try solves build a{' '}
-                    <strong className="text-white">1× → 2× → 4× → 8×</strong> combo multiplier. Score 5+ to unlock Frosted Quartz.
+                    <strong className="text-[#EAD5A8]">1× → 2× → 4× → 8×</strong> combo multiplier. Score 5+ to unlock Frosted Quartz.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
-                  <div className="rounded-xl bg-black/60 border border-white/16 p-3">
-                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-300 font-black">
+                  <div className="rounded-xl bg-black/60 p-3">
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-400 font-bold">
                       Personal Best
                     </span>
-                    <span className="block text-xl font-mono-tabular font-black text-white mt-0.5">
+                    <span className="block text-xl font-mono-tabular font-bold text-[#EAD5A8] mt-0.5">
                       {rushBestScore}
                     </span>
                   </div>
-                  <div className="rounded-xl bg-black/60 border border-white/16 p-3">
-                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-300 font-black">
+                  <div className="rounded-xl bg-black/60 p-3">
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-zinc-400 font-bold">
                       Max Multiplier
                     </span>
-                    <span className="block text-xl font-mono-tabular font-black text-white mt-0.5">
+                    <span className="block text-xl font-mono-tabular font-bold text-white mt-0.5">
                       8×
                     </span>
                   </div>
@@ -1993,7 +2184,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <button
                   type="button"
                   onClick={() => startRushSession(null)}
-                  className="w-full h-12 rounded-2xl platinum-cta text-xs font-black tracking-wide flex items-center justify-center gap-2"
+                  className="w-full h-12 rounded-2xl platinum-cta text-xs font-bold tracking-wide flex items-center justify-center gap-2"
                 >
                   <Play className="w-4 h-4" />
                   <span>Start 90-Second Rush</span>
@@ -2005,27 +2196,27 @@ export const LearnView: React.FC<LearnViewProps> = ({
               <>
                 <div className="flex items-center justify-between luxury-card rounded-2xl px-4 py-2.5">
                   <div>
-                    <span className="text-[10px] uppercase tracking-[0.14em] text-zinc-300 font-black block">
+                    <span className="text-[10px] uppercase tracking-[0.14em] text-[#DFC083] font-bold block">
                       {rushAxis ? `${rushAxis.label} · 60s Fix` : 'Puzzle Rush'}
                     </span>
-                    <span className="text-xs font-black text-white">
+                    <span className="text-xs font-bold text-white">
                       {activeRushPuzzle.title}
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <span className="block text-[10px] font-extrabold text-zinc-300">
+                      <span className="block text-[10px] font-medium text-zinc-300">
                         Score · {rushCombo}×
                       </span>
-                      <span className="text-base font-mono-tabular font-black text-white">
+                      <span className="text-base font-mono-tabular font-bold text-[#EAD5A8]">
                         {rushScore}
                       </span>
                     </div>
                     <div
-                      className={`px-3 py-1.5 rounded-xl font-mono-tabular text-sm font-black border ${
+                      className={`px-3 py-1.5 rounded-xl font-mono-tabular text-sm font-bold ${
                         rushTimeLeft <= 10
-                          ? 'bg-white text-black border-white'
-                          : 'bg-black/65 text-white border-white/25'
+                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                          : 'bg-black/65 text-white'
                       }`}
                     >
                       {rushTimeLeft}s
@@ -2036,35 +2227,22 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 <div
                   className={`w-full max-w-[380px] mx-auto transition-all ${
                     rushFlash === 'correct'
-                      ? 'ring-2 ring-white rounded-2xl'
+                      ? 'brightness-110 rounded-2xl'
                       : rushFlash === 'wrong'
-                        ? 'ring-2 ring-zinc-400 rounded-2xl'
+                        ? 'opacity-80 rounded-2xl'
                         : ''
                   }`}
                 >
-                  {visualMode === '3d' ? (
-                    <Board3D
-                      fen={rushFen}
-                      orientation={new Chess(activeRushPuzzle.fen).turn()}
-                      pieceStyle={pieceStyle}
-                      luxuryFinish={luxuryFinish}
-                      cameraPreset={cameraPreset}
-                      interactive={true}
-                      lastMove={rushLastMove}
-                      onMove={handleRushMove}
-                    />
-                  ) : (
-                    <Board2D
-                      fen={rushFen}
-                      orientation={new Chess(activeRushPuzzle.fen).turn()}
-                      pieceStyle={pieceStyle}
-                      luxuryFinish={luxuryFinish}
-                      showCoordinates={showCoordinates}
-                      interactive={true}
-                      lastMove={rushLastMove}
-                      onMove={handleRushMove}
-                    />
-                  )}
+                  <Board2D
+                    fen={rushFen}
+                    orientation={new Chess(activeRushPuzzle.fen).turn()}
+                    pieceStyle={pieceStyle}
+                    luxuryFinish={luxuryFinish}
+                    showCoordinates={showCoordinates}
+                    interactive={true}
+                    lastMove={rushLastMove}
+                    onMove={handleRushMove}
+                  />
                 </div>
 
                 <div className="flex items-center justify-between px-1">
@@ -2078,7 +2256,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       setRushPhase('done');
                       onRushFinished(rushScoreRef.current);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-black/65 border border-white/25 text-xs font-black text-white flex items-center gap-1 hover:bg-white hover:text-black transition-colors"
+                    className="px-3 py-1.5 rounded-xl bg-black/65 text-xs font-black text-white flex items-center gap-1 hover:bg-white hover:text-black transition-colors"
                   >
                     <Square className="w-3 h-3" />
                     <span>Finish</span>
@@ -2115,7 +2293,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       setRushAxis(null);
                       setRushPhase('ready');
                     }}
-                    className="h-11 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black transition-colors"
+                    className="h-11 rounded-xl bg-black/60 text-xs font-black text-white hover:bg-white hover:text-black transition-colors"
                   >
                     Rush Menu
                   </button>
@@ -2155,29 +2333,16 @@ export const LearnView: React.FC<LearnViewProps> = ({
             </div>
 
             <div className="w-full max-w-[380px] mx-auto">
-              {visualMode === '3d' ? (
-                <Board3D
-                  fen={dailyFen}
-                  orientation={new Chess(dailyPuzzle.fen).turn()}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  cameraPreset={cameraPreset}
-                  interactive={dailyStatus !== 'solved'}
-                  lastMove={dailyLastMove}
-                  onMove={handleDailyMove}
-                />
-              ) : (
-                <Board2D
-                  fen={dailyFen}
-                  orientation={new Chess(dailyPuzzle.fen).turn()}
-                  pieceStyle={pieceStyle}
-                  luxuryFinish={luxuryFinish}
-                  showCoordinates={showCoordinates}
-                  interactive={dailyStatus !== 'solved'}
-                  lastMove={dailyLastMove}
-                  onMove={handleDailyMove}
-                />
-              )}
+              <Board2D
+                fen={dailyFen}
+                orientation={new Chess(dailyPuzzle.fen).turn()}
+                pieceStyle={pieceStyle}
+                luxuryFinish={luxuryFinish}
+                showCoordinates={showCoordinates}
+                interactive={dailyStatus !== 'solved'}
+                lastMove={dailyLastMove}
+                onMove={handleDailyMove}
+              />
             </div>
 
             <div className="luxury-card rounded-2xl p-4 space-y-2">

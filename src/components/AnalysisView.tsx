@@ -2,23 +2,18 @@ import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ArrowLeft, Sparkles } from 'lucide-react';
 import {
   AnalyzedMove,
-  CameraPreset,
   LuxuryFinishId,
   MatchRecord,
   PieceStyleId,
-  VisualMode,
 } from '../types/chess';
 import { analyzeFullGame, formatEvalLabel } from '../engine/chessAI';
 import { Board2D } from './Board2D';
-import { Board3D } from './Board3D';
 
 interface AnalysisViewProps {
   match: MatchRecord;
   initialPly?: number;
   pieceStyle: PieceStyleId;
   luxuryFinish?: LuxuryFinishId;
-  visualMode: VisualMode;
-  cameraPreset: CameraPreset;
   showCoordinates: boolean;
   onBack: () => void;
 }
@@ -30,8 +25,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
   initialPly,
   pieceStyle,
   luxuryFinish = 'obsidian',
-  visualMode,
-  cameraPreset,
   showCoordinates,
   onBack,
 }) => {
@@ -170,31 +163,17 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
         <div className="w-full max-w-[380px] mx-auto">
-          {visualMode === '3d' ? (
-            <Board3D
-              fen={currentFen}
-              orientation={match.playerColor}
-              pieceStyle={pieceStyle}
-              luxuryFinish={luxuryFinish}
-              cameraPreset={cameraPreset}
-              interactive={false}
-              lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
-              hint={hintForBoard}
-              onMove={() => false}
-            />
-          ) : (
-            <Board2D
-              fen={currentFen}
-              orientation={match.playerColor}
-              pieceStyle={pieceStyle}
-              luxuryFinish={luxuryFinish}
-              showCoordinates={showCoordinates}
-              interactive={false}
-              lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
-              hint={hintForBoard}
-              onMove={() => false}
-            />
-          )}
+          <Board2D
+            fen={currentFen}
+            orientation={match.playerColor}
+            pieceStyle={pieceStyle}
+            luxuryFinish={luxuryFinish}
+            showCoordinates={showCoordinates}
+            interactive={false}
+            lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
+            hint={hintForBoard}
+            onMove={() => false}
+          />
         </div>
 
         {/* Step Controls */}
@@ -278,10 +257,10 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                     key={moment.ply}
                     type="button"
                     onClick={() => setPlyIndex(moment.ply)}
-                    className={`p-2.5 rounded-xl border text-left active:scale-[0.98] transition-transform transition-colors duration-150 ${
+                    className={`p-2.5 rounded-xl text-left active:scale-[0.98] transition-transform transition-colors duration-150 ${
                       active
-                        ? 'bg-white text-black border-white shadow-md'
-                        : 'bg-black/55 text-white border-white/16 hover:border-white/40'
+                        ? 'bg-white text-black shadow-md'
+                        : 'bg-black/55 text-white hover:bg-black/75'
                     }`}
                   >
                     <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider">
@@ -314,7 +293,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
               <span>Evaluation Advantage</span>
               <span className="font-mono-tabular text-white">{analysisData.length} plies</span>
             </div>
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-14 bg-black/60 rounded-xl border border-white/14">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-14 bg-black/60 rounded-xl">
               <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(255,255,255,0.22)" strokeWidth="0.6" />
               <polygon points={chartPoints} fill="rgba(255,255,255,0.28)" />
               {plyIndex > 0 && (
@@ -364,10 +343,10 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                   key={m.ply}
                   type="button"
                   onClick={() => setPlyIndex(m.ply)}
-                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs border active:scale-95 transition-transform transition-colors duration-150 ${
+                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs active:scale-95 transition-transform transition-colors duration-150 ${
                     active
-                      ? 'bg-white text-black border-white font-black'
-                      : 'bg-black/55 text-white border-white/14 hover:border-white/40 font-extrabold'
+                      ? 'bg-white text-black font-black shadow-sm'
+                      : 'bg-black/55 text-white hover:bg-black/75 font-extrabold'
                   }`}
                 >
                   <span className="font-mono-tabular font-black">

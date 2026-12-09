@@ -73,6 +73,7 @@ export const DEFAULT_STATS: PlayerStats = {
   visualizationSolved: 0,
   activityDays: [],
   rushBestScore: 0,
+  survivalBestScore: 0,
   gauntletBestStage: 0,
   gauntletWins: 0,
   beat2000Bot: false,
@@ -86,8 +87,6 @@ export const DEFAULT_STATS: PlayerStats = {
 export const DEFAULT_SETTINGS: AppSettings = {
   pieceStyle: 'staunton',
   luxuryFinish: 'obsidian',
-  visualMode: '2d',
-  cameraPreset: 'classic',
   hapticsEnabled: true,
   soundEnabled: true,
   teachingEnabled: true,

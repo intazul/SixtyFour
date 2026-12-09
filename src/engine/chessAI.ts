@@ -677,4 +677,80 @@ export function computeXRayThreats(fen: string, viewerColor: PieceColor): XRayAn
   return { hangingOwn, hangingEnemy, contested };
 }
 
+const OPENING_LINES: { moves: string[]; name: string }[] = [
+  { moves: ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6'], name: 'Sicilian · Najdorf' },
+  { moves: ['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'g6'], name: 'Sicilian · Accelerated Dragon' },
+  { moves: ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4'], name: 'Open Sicilian' },
+  { moves: ['e4', 'c5', 'c3'], name: 'Sicilian · Alapin' },
+  { moves: ['e4', 'c5'], name: 'Sicilian Defense' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6'], name: 'Ruy Lopez · Morphy' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'], name: 'Ruy Lopez' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5'], name: 'Italian · Giuoco Piano' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6'], name: 'Italian · Two Knights' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'], name: 'Italian Game' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'd4'], name: 'Scotch Game' },
+  { moves: ['e4', 'e5', 'Nf3', 'Nf6'], name: 'Petrov Defense' },
+  { moves: ['e4', 'e5', 'Nc3'], name: 'Vienna Game' },
+  { moves: ['e4', 'e6', 'd4', 'd5'], name: 'French Defense' },
+  { moves: ['e4', 'c6', 'd4', 'd5'], name: 'Caro-Kann Defense' },
+  { moves: ['e4', 'd5'], name: 'Scandinavian Defense' },
+  { moves: ['d4', 'd5', 'c4', 'c6'], name: 'Slav Defense' },
+  { moves: ['d4', 'd5', 'c4', 'e6'], name: "Queen's Gambit Declined" },
+  { moves: ['d4', 'd5', 'c4', 'dxc4'], name: "Queen's Gambit Accepted" },
+  { moves: ['d4', 'd5', 'c4'], name: "Queen's Gambit" },
+  { moves: ['d4', 'd5', 'Bf4'], name: 'London System' },
+  { moves: ['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'Bg7'], name: "King's Indian Defense" },
+  { moves: ['d4', 'Nf6', 'c4', 'e6', 'Nc3', 'Bb4'], name: 'Nimzo-Indian Defense' },
+  { moves: ['d4', 'Nf6', 'c4'], name: 'Indian Defense' },
+  { moves: ['c4'], name: 'English Opening' },
+  { moves: ['Nf3', 'd5'], name: 'Réti Opening' },
+];
+
+export function detectOpeningName(historySan: string[]): string | null {
+  if (historySan.length === 0) return null;
+  for (const line of OPENING_LINES) {
+    if (historySan.length >= line.moves.length) {
+      let match = true;
+      for (let i = 0; i < line.moves.length; i++) {
+        if (historySan[i] !== line.moves[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return line.name;
+    }
+  }
+  return null;
+}
+
+export function evaluatePlayerMoveStamp(
+  fenBefore: string,
+  move: Move,
+  evalAfterCp: number,
+  isBrilliancy: boolean
+): { badge: '!!' | '!' | '?!' | '?' | '??'; label: string } | null {
+  if (isBrilliancy) {
+    return { badge: '!!', label: 'Brilliant' };
+  }
+  // Skip opening first 2 moves to keep early play uncluttered
+  const fullMovePart = Number(fenBefore.split(' ')[5] ?? '1');
+  if (fullMovePart <= 2) return null;
+
+  const best = findBestMove(fenBefore, 2, 42);
+  if (!best) return null;
+
+  const sign = move.color === 'w' ? 1 : -1;
+  const rawLoss = (best.evalWhiteCp - evalAfterCp) * sign;
+  const evalLoss = move.san === best.move.san ? 0 : Math.max(0, rawLoss);
+
+  if (evalLoss >= 280) return { badge: '??', label: 'Blunder' };
+  if (evalLoss >= 145) return { badge: '?', label: 'Mistake' };
+  if (evalLoss >= 75) return { badge: '?!', label: 'Inaccuracy' };
+  if (evalLoss === 0 && (move.captured || move.san.includes('+') || move.promotion)) {
+    return { badge: '!', label: 'Great Move' };
+  }
+  return null;
+}
+
+
 

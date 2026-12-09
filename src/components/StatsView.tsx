@@ -133,7 +133,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-4">
         {/* 1. CHESS SCORE PRIORITY HERO CARD */}
-        <div className="rounded-3xl obsidian-glass-card p-5 space-y-4 border border-white/22">
+        <div className="rounded-3xl obsidian-glass-card p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-black block">
@@ -171,7 +171,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           </div>
 
           {/* 3 Bold Hero Sub-metrics */}
-          <div className="grid grid-cols-3 divide-x divide-white/15 py-2.5 rounded-2xl bg-black/50 border border-white/14">
+          <div className="grid grid-cols-3 divide-x divide-black/45 py-2.5 rounded-2xl bg-black/50">
             <div className="text-center px-2">
               <span className="block text-[9.5px] uppercase tracking-[0.14em] text-zinc-300 font-black">
                 Win Rate
@@ -209,12 +209,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
             <svg
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
-              className="w-full h-16 bg-black/55 rounded-xl border border-white/14"
+              className="w-full h-16 bg-black/55 rounded-xl"
             >
-              <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(255,255,255,0.16)" strokeWidth="0.6" />
+              <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(234,213,168,0.16)" strokeWidth="0.6" />
               <polyline
                 fill="none"
-                stroke="#FFFFFF"
+                stroke="#EAD5A8"
                 strokeWidth="2.4"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -261,9 +261,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="text-zinc-200">{bar.label}</span>
                     <span className="font-mono-tabular text-white">{bar.value}%</span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-black/65 border border-white/14 overflow-hidden">
+                  <div className="h-2 w-full rounded-full bg-black/65 overflow-hidden">
                     <div
-                      className="h-full bg-white transition-[width] duration-200 ease-out"
+                      className="h-full bg-[#EAD5A8] transition-[width] duration-200 ease-out"
                       style={{ width: `${bar.value}%` }}
                     />
                   </div>
@@ -271,7 +271,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] font-extrabold text-zinc-300 pt-1.5 border-t border-white/12">
+            <div className="flex items-center justify-between text-[11px] font-extrabold text-zinc-300 pt-1.5">
               <span>Signature Piece: <strong className="text-white font-black">{chessDNA.favoritePieceLabel}</strong></span>
               <span>{chessDNA.legendEra}</span>
             </div>
@@ -305,7 +305,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </p>
             </div>
             {weaknessReport.hasMatchData && (
-              <div className="w-11 h-11 rounded-xl bg-[#EFEFF5] border border-white/40 p-1.5 shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-[#EFEFF5] shadow-sm p-1.5 shrink-0">
                 <ChessPiece2D
                   type={weaknessReport.weakestPiece.piece}
                   color="b"
@@ -316,7 +316,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             )}
           </div>
 
-          <p className="text-xs font-extrabold text-zinc-200 leading-relaxed bg-black/55 border border-white/14 rounded-xl p-3">
+          <p className="text-xs font-extrabold text-zinc-200 leading-relaxed bg-black/55 rounded-xl p-3">
             {weaknessReport.coachingAdvice}
           </p>
 
@@ -335,10 +335,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 return (
                   <div
                     key={ps.piece}
-                    className={`rounded-xl p-2.5 border transition-colors duration-150 ${
+                    className={`rounded-xl p-2.5 transition-colors duration-150 ${
                       isWeakest
-                        ? 'bg-white text-black border-white shadow-lg'
-                        : 'bg-black/55 text-white border-white/16'
+                        ? 'bg-[#EAD5A8] text-[#09090B] shadow-lg'
+                        : 'bg-black/55 text-white'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -350,14 +350,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           luxuryFinish={luxuryFinish}
                         />
                       </div>
-                      <span className="text-xs font-mono-tabular font-black">
+                      <span className="text-xs font-mono-tabular font-bold">
                         {ps.moves > 0 ? `${ps.accuracy}%` : '—'}
                       </span>
                     </div>
-                    <p className="text-[11px] font-black mt-1.5">{ps.label}</p>
+                    <p className="text-[11px] font-bold mt-1.5">{ps.label}</p>
                     <p
-                      className={`text-[10px] font-mono-tabular font-extrabold ${
-                        isWeakest ? 'text-zinc-700' : 'text-zinc-300'
+                      className={`text-[10px] font-mono-tabular font-medium ${
+                        isWeakest ? 'text-zinc-800' : 'text-zinc-300'
                       }`}
                     >
                       {ps.moves} mv · {ps.errorCount} err
@@ -378,10 +378,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
               return (
                 <div
                   key={ph.phase}
-                  className={`rounded-xl p-2.5 border text-center ${
+                  className={`rounded-xl p-2.5 text-center ${
                     isWeakPhase
-                      ? 'bg-white text-black border-white shadow-md'
-                      : 'bg-black/55 text-white border-white/16'
+                      ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                      : 'bg-black/55 text-white'
                   }`}
                 >
                   <span
@@ -408,7 +408,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
           {/* Weak Move Pattern Summary */}
           {weaknessReport.hasMatchData && weaknessReport.totalErrors > 0 && (
-            <div className="space-y-1.5 pt-2 border-t border-white/12">
+            <div className="space-y-1.5 pt-2">
               <span className="text-[11px] font-black uppercase tracking-[0.12em] text-white block">
                 Where Points Are Lost
               </span>
@@ -480,8 +480,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 {stats.wins} / {stats.draws} / {stats.losses}
               </span>
             </div>
-            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-black/70 border border-white/20">
-              <div style={{ width: `${wPct}%` }} className="bg-white h-full" />
+            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-black/70">
+              <div style={{ width: `${wPct}%` }} className="bg-[#EAD5A8] h-full" />
               <div style={{ width: `${dPct}%` }} className="bg-zinc-500 h-full" />
               <div style={{ width: `${lPct}%` }} className="bg-zinc-900 h-full" />
             </div>
@@ -549,7 +549,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </h3>
               <span className="text-[11px] font-extrabold text-zinc-300">Head-to-Head</span>
             </div>
-            <div className="luxury-card rounded-2xl divide-y divide-white/12 overflow-hidden">
+            <div className="luxury-card rounded-2xl divide-y divide-black/45 overflow-hidden">
               {botRivalryEntries.map(({ bot, record }) => {
                 const isNemesis = record.consecutiveLosses >= 2;
                 return (
@@ -658,14 +658,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onAnalyzeMatch(m)}
-                        className="px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-black shrink-0 hover:bg-zinc-200 active:scale-95 transition-transform transition-colors duration-150"
+                        className="px-3.5 py-1.5 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold shrink-0 hover:brightness-95 active:scale-95 transition-transform transition-all duration-150"
                       >
                         Analyze
                       </button>
                     </div>
 
                     {isExpanded && (
-                      <div className="border-t border-white/12 bg-black/50 px-3.5 py-2.5 space-y-2 animate-smooth-enter">
+                      <div className="bg-black/50 px-3.5 py-2.5 space-y-2 animate-smooth-enter">
                         {wrongMoves.length === 0 ? (
                           <p className="text-xs font-extrabold text-zinc-300 py-1">
                             Clean game — zero inaccuracies, mistakes, or blunders detected.
@@ -674,7 +674,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           wrongMoves.map((wm) => (
                             <div
                               key={wm.ply}
-                              className="p-2.5 rounded-xl bg-black/65 border border-white/14 space-y-1.5"
+                              className="p-2.5 rounded-xl bg-black/65 space-y-1.5"
                             >
                               <button
                                 type="button"
@@ -698,7 +698,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                                   Lesson: {wm.comment}
                                 </p>
                               </button>
-                              <div className="flex items-center justify-end pt-1 border-t border-white/10">
+                              <div className="flex items-center justify-end pt-1">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -711,7 +711,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                                       betterSan: wm.bestMoveSan,
                                     })
                                   }
-                                  className="px-2.5 py-1 rounded-lg bg-white/12 border border-white/20 hover:bg-white hover:text-black text-[11px] font-black text-white flex items-center gap-1 active:scale-95 transition-transform transition-colors duration-150"
+                                  className="px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white hover:text-black text-[11px] font-black text-white flex items-center gap-1 active:scale-95 transition-transform transition-colors duration-150"
                                 >
                                   <History className="w-3 h-3" />
                                   <span>Rescue in Time-Machine</span>

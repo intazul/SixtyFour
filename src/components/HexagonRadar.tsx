@@ -60,7 +60,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
   return (
     <div className="w-full rounded-[28px] obsidian-glass-card px-4 pt-3 pb-3.5">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/12">
+      <div className="flex items-center justify-between gap-2 pb-2">
         <span className="text-[10.5px] font-black uppercase tracking-[0.18em] text-white whitespace-nowrap">
           Mastery Astrolabe
         </span>
@@ -76,19 +76,19 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
         <svg viewBox="0 0 360 308" className="w-full h-full overflow-visible select-none">
           <defs>
             <radialGradient id="hex-platinum-grad" cx="50%" cy="50%" r="56%">
-              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.16" />
-              <stop offset="68%" stopColor="#FFFFFF" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.44" />
+              <stop offset="0%" stopColor="#DFC083" stopOpacity="0.14" />
+              <stop offset="68%" stopColor="#E6C98E" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#F5E6C4" stopOpacity="0.38" />
             </radialGradient>
 
             <linearGradient id="hex-core-dark-grad" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#262630" />
-              <stop offset="55%" stopColor="#0C0C11" />
+              <stop offset="0%" stopColor="#26231D" />
+              <stop offset="55%" stopColor="#0C0C10" />
               <stop offset="100%" stopColor="#040406" />
             </linearGradient>
 
             <filter id="hex-glow" x="-30%" y="-30%" width="160%" height="160%">
-              <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#FFFFFF" floodOpacity="0.35" />
+              <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#DFC083" floodOpacity="0.38" />
             </filter>
 
             <filter id="hex-core-shadow" x="-30%" y="-30%" width="160%" height="160%">
@@ -100,7 +100,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
           <polygon
             points={ringPath(MAX_R + 5)}
             fill="none"
-            stroke="rgba(255,255,255,0.12)"
+            stroke="rgba(223,192,131,0.16)"
             strokeWidth="1"
           />
 
@@ -113,8 +113,8 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
                 key={scale}
                 points={ringPath(MAX_R * scale)}
                 fill={fill}
-                stroke={isOuter ? 'rgba(255,255,255,0.78)' : `rgba(255,255,255,${(0.22 - idx * 0.03).toFixed(2)})`}
-                strokeWidth={isOuter ? '1.8' : '0.85'}
+                stroke={isOuter ? 'rgba(255,255,255,0.14)' : `rgba(255,255,255,${(0.14 - idx * 0.02).toFixed(2)})`}
+                strokeWidth={isOuter ? '1.1' : '0.8'}
               />
             );
           })}
@@ -168,14 +168,14 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
             strokeLinejoin="round"
           />
 
-          {/* Luminous Platinum Progress Polygon */}
+          {/* Luminous Champagne-Gold Progress Polygon */}
           <motion.polygon
             initial={false}
             animate={{ points: polygonPoints }}
             transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
             fill="url(#hex-platinum-grad)"
-            stroke="#FFFFFF"
-            strokeWidth="2.3"
+            stroke="#E8CC92"
+            strokeWidth="2.2"
             strokeLinejoin="round"
             filter="url(#hex-glow)"
           />
@@ -195,7 +195,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
                   animate={{ cx: pt.x, cy: pt.y }}
                   transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
                   r={isSel ? '7.5' : '5'}
-                  fill="#FFFFFF"
+                  fill="#F7EBD2"
                   stroke="#050507"
                   strokeWidth="1.6"
                 />
@@ -215,9 +215,9 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
             <polygon
               points={ringPath(44)}
               fill="url(#hex-core-dark-grad)"
-              stroke="#FFFFFF"
-              strokeOpacity="0.72"
-              strokeWidth="1.4"
+              stroke="rgba(255,255,255,0.22)"
+              strokeOpacity="1"
+              strokeWidth="1.1"
               strokeLinejoin="round"
             />
             <polygon
@@ -310,7 +310,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-1 pt-2.5 border-t border-white/12 flex items-center justify-between gap-2.5"
+            className="mt-1 pt-2.5 flex items-center justify-between gap-2.5"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
               <button
                 type="button"
                 onClick={() => onStartAxisDrill(selectedAxis.key, selectedAxis.label)}
-                className="px-3 py-2 rounded-xl bg-white text-black text-[11px] font-black flex items-center gap-1 hover:bg-zinc-200 active:scale-95 transition-transform transition-colors duration-150 whitespace-nowrap"
+                className="px-3 py-2 rounded-xl bg-[#EAD4A5] text-[#09090B] text-[11px] font-bold flex items-center gap-1 hover:brightness-105 active:scale-95 transition-transform transition-all duration-150 whitespace-nowrap"
               >
                 <Zap className="w-3 h-3" />
                 <span>60s Fix</span>
@@ -348,15 +348,15 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-1 pt-2 border-t border-white/12 flex items-center justify-between gap-2"
+            className="mt-1 pt-2 flex items-center justify-between gap-2"
           >
-            <span className="text-[11px] font-extrabold text-zinc-300 truncate">
-              Focus: <strong className="text-white font-black">{weakestAxis.label}</strong> ({weakestAxis.score.toFixed(1)})
+            <span className="text-[11px] font-medium text-zinc-300 truncate">
+              Focus: <strong className="text-[#E8CC92] font-bold">{weakestAxis.label}</strong> ({weakestAxis.score.toFixed(1)})
             </span>
             <button
               type="button"
               onClick={() => onStartAxisDrill(weakestAxis.key, weakestAxis.label)}
-              className="text-[11px] font-black text-white hover:underline underline-offset-4 shrink-0 flex items-center gap-1 active:scale-95 transition-transform duration-150"
+              className="text-[11px] font-bold text-[#E8CC92] hover:underline underline-offset-4 shrink-0 flex items-center gap-1 active:scale-95 transition-transform duration-150"
             >
               <Zap className="w-3 h-3" />
               <span>Boost {weakestAxis.label}</span>

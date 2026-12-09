@@ -9,16 +9,15 @@ import {
   BookOpen,
   Undo2,
   Lightbulb,
-  Box,
-  Square as SquareIcon,
   Flag,
-  Camera,
   Sparkles,
   Calendar,
   Flame,
   Shield,
   Crown,
   Eye,
+  RotateCcw,
+  ChevronRight,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -29,13 +28,14 @@ import {
   EndgameBossTrial,
   GameMode,
   GauntletPerk,
-  GauntletPerkId,
   GauntletState,
   HintInfo,
   MatchRecord,
+  MoveStamp,
   PieceColor,
   PieceType,
   PlayerStats,
+  PremoveSpec,
   TimeControl,
 } from './types/chess';
 import { BOT_OPPONENTS, TIME_CONTROLS, matchOpponentByElo } from './data/opponents';
@@ -46,7 +46,9 @@ import {
   chooseBotMove,
   computeXRayThreats,
   detectBrilliancy,
+  detectOpeningName,
   evaluateBoard,
+  evaluatePlayerMoveStamp,
   explainMove,
   formatEvalLabel,
   getComputerHint,
@@ -72,14 +74,13 @@ import { computeChessDNA } from './utils/chessDNA';
 import { triggerHaptic } from './utils/haptics';
 import { HexagonRadar } from './components/HexagonRadar';
 import { Board2D } from './components/Board2D';
-import { Board3D } from './components/Board3D';
 import { MatchmakingModal } from './components/MatchmakingModal';
 import { AnalysisView } from './components/AnalysisView';
 import { LearnInitialFocus, LearnView } from './components/LearnView';
 import { StatsView } from './components/StatsView';
 import { StylesSheet } from './components/StylesSheet';
 
-type AppView = 'dashboard' | 'play' | 'learn' | 'stats' | 'settings';
+type AppView = 'dashboard' | 'arena' | 'play' | 'learn' | 'stats' | 'settings';
 
 const PIECE_MAT_VALUE: Record<PieceSymbol, number> = {
   p: 1,
@@ -169,12 +170,12 @@ export default function App() {
   const [matches, setMatches] = useState<MatchRecord[]>(() => loadMatches());
 
   const [view, setView] = useState<AppView>('dashboard');
+  const [arenaReturnView, setArenaReturnView] = useState<'dashboard' | 'play'>('dashboard');
   const [learnFocus, setLearnFocus] = useState<LearnInitialFocus | null>(null);
   const [analyzingState, setAnalyzingState] = useState<{
     match: MatchRecord;
     initialPly?: number;
   } | null>(null);
-  const [matchModalOpen, setMatchModalOpen] = useState(false);
 
   const brainProfile = useMemo(() => computeBrainProfile(stats, matches), [stats, matches]);
   const weaknessReport = useMemo(
@@ -251,6 +252,12 @@ export default function App() {
   const [evalCp, setEvalCp] = useState<number>(20);
   const [botThinking, setBotThinking] = useState(false);
   const [flashBanner, setFlashBanner] = useState<string | null>(null);
+  const [premove, setPremove] = useState<PremoveSpec | null>(null);
+  const premoveRef = useRef<PremoveSpec | null>(null);
+  const [moveStamp, setMoveStamp] = useState<MoveStamp | null>(null);
+  const moveStampTimerRef = useRef<number | null>(null);
+  const [shakeTrigger, setShakeTrigger] = useState<number>(0);
+  const [openingName, setOpeningName] = useState<string | null>(null);
 
   const [gameResult, setGameResult] = useState<{
     result: 'win' | 'loss' | 'draw';
@@ -264,6 +271,7 @@ export default function App() {
   const workerReqIdRef = useRef<number>(0);
   const gameIdRef = useRef<number>(1);
   const playerMovesRef = useRef<number>(0);
+  const handlePlayerMoveRef = useRef<((from: string, to: string, promotion?: PieceType) => boolean) | null>(null);
 
   const updateSettings = (partial: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -286,6 +294,8 @@ export default function App() {
         clearTimeout(botTimeoutRef.current);
         botTimeoutRef.current = null;
       }
+      premoveRef.current = null;
+      setPremove(null);
       setBotThinking(false);
 
       const pgn = chessRef.current.pgn();
@@ -316,6 +326,11 @@ export default function App() {
         (gameMode === 'blindfold' || (gameMode === 'bounty' && bountyClaimedRef.current))
       ) {
         eloDelta = eloDelta * 2;
+      }
+
+      // Win-Streak ELO Surge (+15% when entering match on 2+ win streak)
+      if (result === 'win' && eloDelta > 0 && stats.currentStreak >= 2) {
+        eloDelta = Math.max(eloDelta + 1, Math.round(eloDelta * 1.15));
       }
 
       const newElo = Math.max(100, stats.elo + eloDelta);
@@ -453,6 +468,7 @@ export default function App() {
       playerColor,
       settings.hapticsEnabled,
       settings.soundEnabled,
+      stats.currentStreak,
       stats.elo,
       stats.gamesPlayed,
       timeControl.label,
@@ -509,6 +525,7 @@ export default function App() {
 
       const newEval = evaluateBoard(c);
       setEvalCp(newEval);
+      setOpeningName(detectOpeningName(c.history()));
 
       // Bounty Hunt tracking
       let specialCuePlayed = false;
@@ -531,9 +548,24 @@ export default function App() {
         }
       }
 
-      // Live Brilliancy (!!) Detection on Player Moves
+      // Live Brilliancy (!!) + Move Stamp Callout on Player Moves
+      let isBrilliancyMove = false;
       if (!isBotMove) {
         const br = detectBrilliancy(move.before, move, newEval);
+        isBrilliancyMove = br.isBrilliancy;
+        const stamp = evaluatePlayerMoveStamp(move.before, move, newEval, br.isBrilliancy);
+        if (moveStampTimerRef.current) {
+          clearTimeout(moveStampTimerRef.current);
+        }
+        if (stamp) {
+          setMoveStamp({ square: move.to, badge: stamp.badge, label: stamp.label });
+          moveStampTimerRef.current = window.setTimeout(() => {
+            setMoveStamp((cur) => (cur?.square === move.to ? null : cur));
+          }, 2200);
+        } else {
+          setMoveStamp(null);
+        }
+
         if (br.isBrilliancy) {
           triggerHaptic('brilliancy', settings.hapticsEnabled, settings.soundEnabled);
           triggerBanner(`!! ${br.title}`);
@@ -564,6 +596,10 @@ export default function App() {
             return updated;
           });
         }
+      }
+
+      if (c.isCheckmate() || isBrilliancyMove) {
+        setShakeTrigger((n) => n + 1);
       }
 
       if (!specialCuePlayed) {
@@ -640,17 +676,30 @@ export default function App() {
         setBotThinking(false);
         return;
       }
+      let gameEnded = false;
       if (botMove) {
         try {
           const played = activeChess.move(botMove);
           if (played) {
-            applyMoveToBoard(played, true);
+            gameEnded = Boolean(applyMoveToBoard(played, true));
           }
         } catch {
           // Ignore stale move
         }
       }
       setBotThinking(false);
+
+      const pendingPremove = premoveRef.current;
+      if (pendingPremove) {
+        premoveRef.current = null;
+        setPremove(null);
+        if (!gameEnded && !activeChess.isGameOver() && activeChess.turn() === playerColor) {
+          window.setTimeout(() => {
+            if (gameIdRef.current !== currentGameId) return;
+            handlePlayerMoveRef.current?.(pendingPremove.from, pendingPremove.to, 'q');
+          }, 42);
+        }
+      }
     },
     [applyMoveToBoard, playerColor]
   );
@@ -785,6 +834,10 @@ export default function App() {
     ]
   );
 
+  useEffect(() => {
+    handlePlayerMoveRef.current = handlePlayerMove;
+  }, [handlePlayerMove]);
+
   const startNewMatch = useCallback(
     (config: {
       mode: GameMode;
@@ -878,6 +931,10 @@ export default function App() {
       setHint(null);
       setGameResult(null);
       setBotThinking(false);
+      premoveRef.current = null;
+      setPremove(null);
+      setMoveStamp(null);
+      setOpeningName(null);
       setEvalCp(evaluateBoard(chess));
       setFlashBanner(null);
 
@@ -898,7 +955,6 @@ export default function App() {
                       ? `Brain-matched vs ${effectiveOpponent.name} (${effectiveOpponent.elo} ELO).`
                       : 'Match active. Play with precision.'
       );
-      setMatchModalOpen(false);
       setAnalyzingState(null);
       setView('play');
       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
@@ -991,6 +1047,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (botTimeoutRef.current) clearTimeout(botTimeoutRef.current);
+      if (moveStampTimerRef.current) clearTimeout(moveStampTimerRef.current);
       if (botWorkerRef.current) {
         botWorkerRef.current.terminate();
         botWorkerRef.current = null;
@@ -1003,6 +1060,9 @@ export default function App() {
     const c = chessRef.current;
     if (c.history().length === 0) return;
 
+    premoveRef.current = null;
+    setPremove(null);
+    setMoveStamp(null);
     triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
 
     if (
@@ -1197,26 +1257,31 @@ export default function App() {
     return best;
   }, [stats.botRivalries]);
 
+  const nextMasterOpponent = useMemo(() => {
+    const sorted = [...BOT_OPPONENTS].sort((a, b) => a.elo - b.elo);
+    return sorted.find((b) => b.elo > opponent.elo) ?? null;
+  }, [opponent.elo]);
+
   return (
-    <div className="w-full h-[100dvh] bg-[#070709] flex justify-center overflow-hidden relative">
+    <div className="w-full h-[100dvh] bg-black flex justify-center overflow-hidden relative">
       {/* Obsidian Desktop Outer Backdrop Echo */}
       <img
         src="/assets/aistudio/c21f0c833ce9cb8ea6d9cb97bbf9a093_2376371e.jpg"
         alt=""
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover object-center opacity-[0.55] brightness-[1.02] contrast-[1.15] blur-[4px] pointer-events-none select-none"
+        className="absolute inset-0 w-full h-full object-cover object-center scale-105 opacity-[0.58] brightness-[1.02] contrast-[1.15] blur-[4px] pointer-events-none select-none"
       />
-      {/* Strict Portrait Monolith Container */}
-      <div className="w-full max-w-[460px] h-full bg-[#070709] border-x border-white/15 flex flex-col overflow-hidden relative shadow-[0_28px_90px_rgba(0,0,0,0.65)]">
+      {/* Strict Portrait Monolith Container (borderless edges) */}
+      <div className="w-full max-w-[460px] h-full bg-black flex flex-col overflow-hidden relative shadow-[0_28px_90px_rgba(0,0,0,0.75)]">
         {/* Transparent Obsidian King & Marble Chess Wallpaper */}
         <div className="absolute inset-0 z-0 pointer-events-none select-none overflow-hidden">
           <img
             src="/assets/aistudio/c21f0c833ce9cb8ea6d9cb97bbf9a093_2376371e.jpg"
             alt=""
             aria-hidden="true"
-            className="w-full h-full object-cover object-center opacity-[0.84] brightness-[1.06] contrast-[1.12]"
+            className="w-full h-full object-cover object-center opacity-[0.9] brightness-[1.06] contrast-[1.14]"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/5 to-black/28" />
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/5 to-black/25" />
         </div>
         <div className="relative z-10 flex flex-col flex-1 h-full overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
@@ -1232,7 +1297,7 @@ export default function App() {
               className="flex flex-col h-full justify-between px-5 pb-5 bg-transparent overflow-y-auto no-scrollbar gpu-layer"
             >
               {/* Top Transparent Obsidian Header with Etched Brand & Beveled Icon Controls */}
-              <header className="flex items-center justify-between shrink-0 -mx-5 px-5 pt-4 pb-3 game-topbar">
+              <header className="flex items-center justify-between shrink-0 pt-4 pb-3 game-topbar">
                 <div className="min-w-0">
                   <span className="font-display text-[20px] font-black tracking-[0.06em] text-white leading-none block drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
                     SixtyFour
@@ -1252,7 +1317,7 @@ export default function App() {
                       setLearnFocus({ tab: 'daily', nonce: Date.now() });
                       setView('learn');
                     }}
-                    className="h-11 px-2.5 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center gap-1 text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
+                    className="h-11 px-2.5 rounded-xl bg-black/55 backdrop-blur-md flex items-center justify-center gap-1 text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <Flame className="w-[17px] h-[17px]" />
                     <span className="text-xs font-mono-tabular font-black">{dailyStreak}</span>
@@ -1264,7 +1329,7 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       setView('stats');
                     }}
-                    className="w-11 h-11 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
+                    className="w-11 h-11 rounded-xl bg-black/55 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <BarChart3 className="w-[18px] h-[18px]" />
                   </button>
@@ -1275,15 +1340,15 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       setView('settings');
                     }}
-                    className="w-11 h-11 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
+                    className="w-11 h-11 rounded-xl bg-black/55 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <Settings className="w-[18px] h-[18px]" />
                   </button>
                 </div>
               </header>
 
-              {/* Center Interactive Astrolabe Mastery Radar + Obsidian Telemetry Plaque */}
-              <div className="my-auto py-2.5 flex flex-col items-center gap-2.5">
+              {/* Center Interactive Astrolabe Mastery Radar (Spacious Showcase) */}
+              <div className="my-auto py-3 flex flex-col items-center">
                 <HexagonRadar
                   profile={brainProfile}
                   stats={stats}
@@ -1299,37 +1364,17 @@ export default function App() {
                     setView('learn');
                   }}
                 />
-
-                <div className="w-full grid grid-cols-3 divide-x divide-white/14 obsidian-glass-card rounded-2xl py-2.5">
-                  <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
-                      Matches
-                    </span>
-                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
-                      {stats.gamesPlayed}
-                    </span>
-                  </div>
-                  <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
-                      Accuracy
-                    </span>
-                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
-                      {stats.gamesPlayed > 0 ? `${stats.averageAccuracy}%` : '—'}
-                    </span>
-                  </div>
-                  <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
-                      Puzzles
-                    </span>
-                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
-                      {stats.puzzlesSolved}
-                    </span>
-                  </div>
-                </div>
               </div>
 
               {/* Daily Offline Checkup & Nemesis Alert + Sculpted Command Deck */}
-              <div className="space-y-2 shrink-0">
+              <div className="space-y-2.5 shrink-0">
+                {stats.currentStreak >= 2 && (
+                  <div className="flex items-center justify-center gap-1.5 text-[10.5px] font-bold tracking-[0.12em] uppercase text-[#EAD5A8]">
+                    <Flame className="w-3.5 h-3.5 text-[#DFC083]" />
+                    <span>{stats.currentStreak}-Win Streak · +15% Ranked ELO Surge Active</span>
+                  </div>
+                )}
+
                 <div className={`grid gap-2 ${activeNemesis ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <button
                     type="button"
@@ -1338,20 +1383,20 @@ export default function App() {
                       setLearnFocus({ tab: 'daily', nonce: Date.now() });
                       setView('learn');
                     }}
-                    className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:border-white/40 text-left active:scale-[0.985] transition-transform transition-colors duration-150"
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:bg-black/75 text-left active:scale-[0.985] transition-transform transition-colors duration-150"
                   >
                     <div className="min-w-0 pr-2">
-                      <span className="text-[9.5px] uppercase tracking-[0.14em] text-zinc-300 font-extrabold flex items-center gap-1">
-                        <Calendar className="w-3 h-3 text-white" />
+                      <span className="text-[9.5px] uppercase tracking-[0.14em] text-[#DFC083] font-bold flex items-center gap-1">
+                        <Calendar className="w-3 h-3" />
                         <span>Daily Checkup</span>
                       </span>
-                      <span className="block text-xs font-black text-white truncate mt-0.5">
+                      <span className="block text-xs font-bold text-white truncate mt-0.5">
                         {todayDailyRecord?.solved
                           ? `Graded ${todayDailyRecord.score.toFixed(2)}/10`
                           : todayDailyPuzzle.title}
                       </span>
                     </div>
-                    <span className="text-[11px] font-mono-tabular font-black text-white shrink-0">
+                    <span className="text-[11px] font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
                       {todayDailyRecord?.solved ? 'Done ✓' : 'Solve →'}
                     </span>
                   </button>
@@ -1368,18 +1413,20 @@ export default function App() {
                           briefing: `Nemesis Rematch vs ${activeNemesis.bot.name} (${activeNemesis.consecutiveLosses} straight losses). Reclaim the board.`,
                         })
                       }
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:bg-white hover:text-black group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
+                      className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:bg-[#EAD5A8] hover:text-[#09090B] group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
                     >
                       <div className="min-w-0 pr-1">
-                        <span className="text-[9.5px] uppercase tracking-[0.14em] text-zinc-300 group-hover:text-zinc-700 font-extrabold flex items-center gap-1">
+                        <span className="text-[9.5px] uppercase tracking-[0.14em] text-[#DFC083] group-hover:text-zinc-800 font-bold flex items-center gap-1">
                           <Flame className="w-3 h-3" />
                           <span>Nemesis ({activeNemesis.consecutiveLosses}L)</span>
                         </span>
-                        <span className="block text-xs font-black truncate mt-0.5">
+                        <span className="block text-xs font-bold truncate mt-0.5">
                           {activeNemesis.bot.name}
                         </span>
                       </div>
-                      <span className="text-[11px] font-black shrink-0">Duel →</span>
+                      <span className="text-[11px] font-bold text-[#EAD5A8] group-hover:text-[#09090B] shrink-0">
+                        Duel →
+                      </span>
                     </button>
                   )}
                 </div>
@@ -1388,9 +1435,10 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
-                    setMatchModalOpen(true);
+                    setArenaReturnView('dashboard');
+                    setView('arena');
                   }}
-                  className="w-full h-14 rounded-2xl platinum-cta font-black text-sm tracking-wide flex items-center justify-center gap-2.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
+                  className="w-full h-14 rounded-2xl platinum-cta font-bold text-sm tracking-wide flex items-center justify-center gap-2.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
                 >
                   <Swords className="w-4 h-4" />
                   <span>Start Match</span>
@@ -1403,12 +1451,37 @@ export default function App() {
                     setLearnFocus({ tab: 'modules', nonce: Date.now() });
                     setView('learn');
                   }}
-                  className="w-full h-12 rounded-2xl obsidian-cta font-black text-sm tracking-wide flex items-center justify-center gap-2.5 hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150"
+                  className="w-full h-12 rounded-2xl obsidian-cta font-black text-sm tracking-wide flex items-center justify-center gap-2.5 hover:brightness-110 active:scale-[0.985] transition-transform transition-all duration-150"
                 >
                   <BookOpen className="w-4 h-4" />
                   <span>SixtyFour Academy</span>
                 </button>
               </div>
+            </motion.div>
+          )}
+
+          {/* 1B. DEDICATED ARENA / START MATCH TAB */}
+          {view === 'arena' && (
+            <motion.div
+              key="arena"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full overflow-hidden gpu-layer"
+            >
+              <MatchmakingModal
+                playerElo={stats.elo}
+                brainScore={brainProfile.overallScore}
+                currentTimeControl={timeControl}
+                matches={matches}
+                botRivalries={stats.botRivalries}
+                chessDNA={chessDNA}
+                backLabel={arenaReturnView === 'play' ? 'Match' : 'Dashboard'}
+                onClose={() => setView(arenaReturnView)}
+                onStartMatch={startNewMatch}
+              />
             </motion.div>
           )}
 
@@ -1472,8 +1545,12 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setMatchModalOpen(true)}
-                  className="px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-black hover:bg-zinc-200 active:scale-95 transition-transform transition-colors duration-150 whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+                    setArenaReturnView('play');
+                    setView('arena');
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold hover:brightness-95 active:scale-95 transition-transform transition-all duration-150 whitespace-nowrap shrink-0"
                 >
                   New
                 </button>
@@ -1487,7 +1564,7 @@ export default function App() {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -12 }}
                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute top-[58px] left-4 right-4 z-30 bg-white text-black px-3.5 py-2 rounded-xl shadow-2xl border border-black/15 flex items-center justify-center gap-2 text-xs font-black"
+                    className="absolute top-[58px] left-4 right-4 z-30 bg-[#EAD5A8] text-[#09090B] px-3.5 py-2 rounded-xl shadow-2xl flex items-center justify-center gap-2 text-xs font-bold"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>{flashBanner}</span>
@@ -1501,23 +1578,23 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`w-2.5 h-2.5 rounded-full border ${
-                          topColor === 'w' ? 'bg-white border-white' : 'bg-black border-white/60'
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          topColor === 'w' ? 'bg-[#F3EEE4] shadow-sm' : 'bg-zinc-900 ring-1 ring-black/80'
                         }`}
                       />
-                      <span className="text-xs font-black text-white truncate">
+                      <span className="text-xs font-bold text-white truncate">
                         {gameMode === 'passplay' ? 'Player Two' : opponent.name}
                       </span>
-                      <span className="text-xs font-mono-tabular font-extrabold text-zinc-300">
+                      <span className="text-xs font-mono-tabular font-medium text-zinc-300">
                         {gameMode === 'passplay' ? '' : opponent.elo}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] font-extrabold text-zinc-200 tracking-tight">
+                      <span className="text-[11px] font-medium text-zinc-200 tracking-tight">
                         {topCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
                       </span>
                       {topMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-black text-white">
+                        <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8]">
                           +{topMatLead}
                         </span>
                       )}
@@ -1526,38 +1603,34 @@ export default function App() {
 
                   {timeControl.minutes > 0 ? (
                     <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-black border transition-colors duration-150 ${
+                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold transition-colors duration-150 ${
                         currentTurn === topColor && !gameResult
-                          ? 'bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]'
-                          : 'bg-black/60 text-zinc-300 border-white/15'
+                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-[0_4px_14px_rgba(234,213,168,0.28)]'
+                          : 'bg-black/60 text-zinc-300'
                       }`}
                     >
                       {formatClock(topColor === 'w' ? whiteTime : blackTime)}
                     </div>
                   ) : (
-                    <span className="text-xs font-mono-tabular font-extrabold text-zinc-300 px-2">∞</span>
+                    <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2">∞</span>
                   )}
                 </div>
 
-                {/* Teaching Coach / Evaluation Strip */}
-                {(settings.teachingEnabled || gameMode === 'teaching' || gameMode === 'timemachine') && (
-                  <div className="my-0.5 px-3 py-1.5 rounded-xl bg-black/60 border border-white/14 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-2 rounded-full bg-black overflow-hidden border border-white/25">
-                        <div
-                          className="h-full bg-white transition-[width] duration-200 ease-out"
-                          style={{ width: `${whiteEvalPct}%` }}
-                        />
-                      </div>
-                      <span className="text-[11px] font-mono-tabular font-black text-white w-10 text-right">
-                        {formatEvalLabel(evalCp)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-extrabold text-zinc-200 truncate">
-                      {botThinking ? `${opponent.name} is calculating...` : coachNote}
-                    </p>
-                  </div>
-                )}
+                {/* Whisper-Quiet Opening Name & Coach Line */}
+                <div className="min-h-[18px] px-2 flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-medium text-[#DFC083] truncate">
+                    {botThinking
+                      ? `${opponent.name} is thinking…`
+                      : gameMode === 'teaching' || gameMode === 'timemachine'
+                        ? coachNote
+                        : openingName ?? coachNote}
+                  </span>
+                  {(settings.teachingEnabled || gameMode === 'teaching') && (
+                    <span className="font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
+                      {formatEvalLabel(evalCp)}
+                    </span>
+                  )}
+                </div>
 
                 {/* Gauntlet Active Perks Bar */}
                 {gameMode === 'gauntlet' && gauntletState.perks.length > 0 && (
@@ -1567,12 +1640,12 @@ export default function App() {
                         type="button"
                         disabled={perkUsage.twinKnightUsed || Boolean(gameResult)}
                         onClick={() => setTwinKnightArmed((a) => !a)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 flex items-center gap-1 transition-colors duration-150 ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 transition-colors duration-150 ${
                           perkUsage.twinKnightUsed
-                            ? 'bg-black/40 text-zinc-500 border-white/10'
+                            ? 'bg-black/40 text-zinc-500'
                             : twinKnightArmed
-                              ? 'bg-white text-black border-white'
-                              : 'bg-black/70 text-white border-white/25'
+                              ? 'bg-[#EAD5A8] text-[#09090B]'
+                              : 'bg-black/70 text-white'
                         }`}
                       >
                         <Swords className="w-3 h-3" />
@@ -1590,10 +1663,10 @@ export default function App() {
                         type="button"
                         disabled={perkUsage.rank7Used || Boolean(gameResult)}
                         onClick={handleRank7Ascension}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 flex items-center gap-1 transition-colors duration-150 ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 transition-colors duration-150 ${
                           perkUsage.rank7Used
-                            ? 'bg-black/40 text-zinc-500 border-white/10'
-                            : 'bg-black/70 text-white border-white/25 hover:bg-white hover:text-black'
+                            ? 'bg-black/40 text-zinc-500'
+                            : 'bg-black/70 text-white hover:bg-[#EAD5A8] hover:text-[#09090B]'
                         }`}
                       >
                         <Crown className="w-3 h-3" />
@@ -1601,7 +1674,7 @@ export default function App() {
                       </button>
                     )}
                     {gauntletState.perks.includes('undo_shield') && (
-                      <span className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-black/70 border border-white/20 text-zinc-200 shrink-0 flex items-center gap-1">
+                      <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-black/70 text-zinc-200 shrink-0 flex items-center gap-1">
                         <Shield className="w-3 h-3" />
                         <span>{perkUsage.undoShieldUsed ? 'Shield Used' : 'Undo Shield Ready'}</span>
                       </span>
@@ -1609,43 +1682,24 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Central 1:1 Luxury Marble Chessboard */}
-                <div className="w-full max-w-[400px] mx-auto my-auto relative">
-                  {settings.visualMode === '3d' ? (
-                    <>
-                      <Board3D
-                        fen={fen}
-                        orientation={gameMode === 'passplay' ? 'w' : playerColor}
-                        pieceStyle={settings.pieceStyle}
-                        luxuryFinish={settings.luxuryFinish}
-                        cameraPreset={settings.cameraPreset}
-                        interactive={!gameResult && !botThinking}
-                        autoQueen={settings.autoQueen}
-                        lastMove={lastMove}
-                        hint={hint}
-                        fogVisibleSquares={fogVisibleSquares}
-                        blindfoldStage={blindfoldStage}
-                        bountySquare={bountySquare}
-                        xrayData={xrayData}
-                        onMove={handlePlayerMove}
-                        onSelectSquare={handleBoardSquareSelect}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
-                          const order = ['classic', 'low', 'overhead'] as const;
-                          const next = order[(order.indexOf(settings.cameraPreset) + 1) % order.length];
-                          updateSettings({ cameraPreset: next });
+                {/* Central 1:1 Luxury Marble Chessboard + Razor-Thin Vertical Evaluation Ribbon */}
+                <div className="w-full max-w-[412px] mx-auto my-auto flex items-stretch gap-2 relative">
+                  {(settings.teachingEnabled || gameMode === 'teaching' || gameMode === 'timemachine') && (
+                    <div
+                      className="w-1.5 rounded-full bg-black/80 overflow-hidden flex flex-col justify-end shrink-0 my-1"
+                      aria-label={`Position evaluation ${formatEvalLabel(evalCp)}`}
+                    >
+                      <div
+                        className="w-full rounded-full transition-[height] duration-200 ease-out"
+                        style={{
+                          height: `${playerColor === 'w' ? whiteEvalPct : 100 - whiteEvalPct}%`,
+                          background: 'linear-gradient(180deg, #F6ECD4 0%, #DFC083 100%)',
                         }}
-                        aria-label="Cycle 3D camera angle"
-                        className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1.5 rounded-xl bg-black/75 border border-white/25 text-[11px] font-black text-white shadow-md flex items-center gap-1 active:scale-95 transition-transform duration-150"
-                      >
-                        <Camera className="w-3 h-3" />
-                        <span className="capitalize">{settings.cameraPreset}</span>
-                      </button>
-                    </>
-                  ) : (
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex-1 min-w-0">
                     <Board2D
                       fen={fen}
                       orientation={gameMode === 'passplay' ? 'w' : playerColor}
@@ -1653,6 +1707,15 @@ export default function App() {
                       luxuryFinish={settings.luxuryFinish}
                       showCoordinates={settings.showCoordinates}
                       interactive={!gameResult && !botThinking}
+                      allowPremove={gameMode !== 'passplay' && !gameResult}
+                      premove={premove}
+                      onSetPremove={(pm) => {
+                        premoveRef.current = pm;
+                        setPremove(pm);
+                        if (pm) triggerHaptic('premove', settings.hapticsEnabled, settings.soundEnabled);
+                      }}
+                      moveStamp={moveStamp}
+                      shakeTrigger={shakeTrigger}
                       autoQueen={settings.autoQueen}
                       lastMove={lastMove}
                       hint={hint}
@@ -1664,7 +1727,7 @@ export default function App() {
                       onMove={handlePlayerMove}
                       onSelectSquare={handleBoardSquareSelect}
                     />
-                  )}
+                  </div>
                 </div>
 
                 {/* Player Strip */}
@@ -1672,21 +1735,21 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`w-2.5 h-2.5 rounded-full border ${
-                          bottomColor === 'w' ? 'bg-white border-white' : 'bg-black border-white/60'
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          bottomColor === 'w' ? 'bg-[#F3EEE4] shadow-sm' : 'bg-zinc-900 ring-1 ring-black/80'
                         }`}
                       />
-                      <span className="text-xs font-black text-white truncate">
+                      <span className="text-xs font-bold text-white truncate">
                         {gameMode === 'passplay' ? 'Player One' : 'You'}
                       </span>
-                      <span className="text-xs font-mono-tabular font-extrabold text-zinc-300">{stats.elo}</span>
+                      <span className="text-xs font-mono-tabular font-medium text-zinc-300">{stats.elo}</span>
                     </div>
                     <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] font-extrabold text-zinc-200 tracking-tight">
+                      <span className="text-[11px] font-medium text-zinc-200 tracking-tight">
                         {bottomCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
                       </span>
                       {bottomMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-black text-white">
+                        <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8]">
                           +{bottomMatLead}
                         </span>
                       )}
@@ -1695,28 +1758,28 @@ export default function App() {
 
                   {timeControl.minutes > 0 ? (
                     <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-black border transition-colors duration-150 ${
+                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold transition-colors duration-150 ${
                         currentTurn === bottomColor && !gameResult
-                          ? 'bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]'
-                          : 'bg-black/60 text-zinc-300 border-white/15'
+                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-[0_4px_14px_rgba(234,213,168,0.28)]'
+                          : 'bg-black/60 text-zinc-300'
                       }`}
                     >
                       {formatClock(bottomColor === 'w' ? whiteTime : blackTime)}
                     </div>
                   ) : (
-                    <span className="text-xs font-mono-tabular font-extrabold text-zinc-300 px-2">∞</span>
+                    <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2">∞</span>
                   )}
                 </div>
 
                 {/* Compact Match Action Dock */}
-                <div className="grid grid-cols-5 gap-1.5 pt-1 pb-0.5">
+                <div className="grid grid-cols-4 gap-1.5 pt-1 pb-0.5">
                   <button
                     type="button"
                     onClick={handleUndo}
                     disabled={
                       Boolean(gameResult) || botThinking || chessRef.current.history().length === 0
                     }
-                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                     <span>Undo</span>
@@ -1726,7 +1789,7 @@ export default function App() {
                     type="button"
                     onClick={handleHint}
                     disabled={Boolean(gameResult) || botThinking}
-                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Lightbulb className="w-3.5 h-3.5" />
                     <span>Hint</span>
@@ -1738,35 +1801,14 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       updateSettings({ xrayEnabled: !settings.xrayEnabled });
                     }}
-                    className={`h-11 rounded-xl border text-[11px] font-black flex items-center justify-center gap-1 transition-colors ${
+                    className={`h-11 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
                       settings.xrayEnabled
-                        ? 'bg-white text-black border-white shadow-md'
-                        : 'obsidian-glass-card text-white hover:bg-white hover:text-black'
+                        ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                        : 'obsidian-glass-card text-white hover:bg-[#EAD5A8] hover:text-[#09090B]'
                     }`}
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>X-Ray</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
-                      updateSettings({ visualMode: settings.visualMode === '2d' ? '3d' : '2d' });
-                    }}
-                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1 transition-colors"
-                  >
-                    {settings.visualMode === '2d' ? (
-                      <>
-                        <Box className="w-3.5 h-3.5" />
-                        <span>3D</span>
-                      </>
-                    ) : (
-                      <>
-                        <SquareIcon className="w-3.5 h-3.5" />
-                        <span>2D</span>
-                      </>
-                    )}
                   </button>
 
                   <button
@@ -1776,7 +1818,7 @@ export default function App() {
                       Boolean(gameResult) ||
                       (chessRef.current.history().length === 0 && playerMovesRef.current === 0)
                     }
-                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Flag className="w-3.5 h-3.5" />
                     <span>Resign</span>
@@ -1800,8 +1842,6 @@ export default function App() {
               <LearnView
                 pieceStyle={settings.pieceStyle}
                 luxuryFinish={settings.luxuryFinish}
-                visualMode={settings.visualMode}
-                cameraPreset={settings.cameraPreset}
                 showCoordinates={settings.showCoordinates}
                 hapticsEnabled={settings.hapticsEnabled}
                 soundEnabled={settings.soundEnabled}
@@ -1809,6 +1849,7 @@ export default function App() {
                 puzzlesSolved={stats.puzzlesSolved}
                 puzzleStreak={stats.puzzleStreak}
                 rushBestScore={stats.rushBestScore ?? 0}
+                survivalBestScore={stats.survivalBestScore ?? 0}
                 dailyHistory={stats.dailyHistory ?? []}
                 completedLessons={stats.completedLessons}
                 completedMasterclasses={stats.completedMasterclasses ?? []}
@@ -1817,6 +1858,17 @@ export default function App() {
                 visualizationSolved={stats.visualizationSolved ?? 0}
                 weaknessReport={weaknessReport}
                 initialFocus={learnFocus}
+                onSurvivalFinished={(score) => {
+                  setStats((prev) => {
+                    const updated: PlayerStats = {
+                      ...prev,
+                      survivalBestScore: Math.max(prev.survivalBestScore ?? 0, score),
+                      activityDays: appendActivityDay(prev.activityDays),
+                    };
+                    saveStats(updated);
+                    return updated;
+                  });
+                }}
                 onPuzzleResult={(solved, rating) => {
                   setStats((prev) => {
                     const delta = calculateEloDelta(
@@ -2036,8 +2088,6 @@ export default function App() {
                 initialPly={analyzingState.initialPly}
                 pieceStyle={settings.pieceStyle}
                 luxuryFinish={settings.luxuryFinish}
-                visualMode={settings.visualMode}
-                cameraPreset={settings.cameraPreset}
                 showCoordinates={settings.showCoordinates}
                 onBack={() => setAnalyzingState(null)}
               />
@@ -2083,7 +2133,7 @@ export default function App() {
                         key={perk.id}
                         type="button"
                         onClick={() => handlePickGauntletPerk(perk)}
-                        className="w-full p-3.5 rounded-2xl bg-black/60 border border-white/18 hover:bg-white hover:text-black group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
+                        className="w-full p-3.5 rounded-2xl bg-black/60 hover:bg-white hover:text-black group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
                       >
                         <span className="block text-xs font-black">{perk.name}</span>
                         <span className="block text-[11px] font-extrabold text-zinc-300 group-hover:text-zinc-700 mt-0.5 leading-snug">
@@ -2134,7 +2184,7 @@ export default function App() {
                   <p className="text-xs font-extrabold text-zinc-300 mt-1">{gameResult.reason}</p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 py-3 border-y border-white/14">
+                <div className="grid grid-cols-2 gap-2 py-3">
                   <div>
                     <p className="text-[11px] font-extrabold text-zinc-300">Rating</p>
                     <p className="text-base font-mono-tabular font-black text-white">
@@ -2155,13 +2205,36 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2">
+                  {gameResult.result === 'win' && nextMasterOpponent && gameMode !== 'passplay' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startNewMatch({
+                          mode: gameMode === 'ranked' ? 'ranked' : 'casual',
+                          opponent: nextMasterOpponent,
+                          timeControl,
+                          playerColor,
+                        })
+                      }
+                      className="w-full h-11 rounded-2xl platinum-cta text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
+                    >
+                      <span>Challenge {nextMasterOpponent.name} ({nextMasterOpponent.elo})</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setAnalyzingState({ match: gameResult.record })}
-                    className="w-full h-11 rounded-2xl platinum-cta text-xs font-black hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
+                    className={`w-full h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.985] transition-transform transition-all duration-150 ${
+                      gameResult.result === 'win' && nextMasterOpponent && gameMode !== 'passplay'
+                        ? 'obsidian-cta'
+                        : 'platinum-cta hover:brightness-95'
+                    }`}
                   >
-                    Analyze Wrong Moves & Lessons
+                    <span>Analyze Match & Lessons</span>
                   </button>
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -2174,9 +2247,10 @@ export default function App() {
                           initialFen: lastCustomInitialFenRef.current,
                         })
                       }
-                      className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black active:scale-[0.98] transition-transform transition-colors duration-150"
+                      className="h-10 rounded-xl bg-black/60 text-xs font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform transition-colors duration-150"
                     >
-                      Play Again
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Rematch</span>
                     </button>
                     <button
                       type="button"
@@ -2184,7 +2258,7 @@ export default function App() {
                         setGameResult(null);
                         setView('dashboard');
                       }}
-                      className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-zinc-200 hover:text-white active:scale-[0.98] transition-transform transition-colors duration-150"
+                      className="h-10 rounded-xl bg-black/60 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition-transform transition-colors duration-150"
                     >
                       Dashboard
                     </button>
@@ -2194,19 +2268,6 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* Matchmaking & Arena Mode Setup Modal */}
-        <MatchmakingModal
-          isOpen={matchModalOpen}
-          playerElo={stats.elo}
-          brainScore={brainProfile.overallScore}
-          currentTimeControl={timeControl}
-          matches={matches}
-          botRivalries={stats.botRivalries}
-          chessDNA={chessDNA}
-          onClose={() => setMatchModalOpen(false)}
-          onStartMatch={startNewMatch}
-        />
         </div>
       </div>
     </div>

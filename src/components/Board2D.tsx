@@ -5,9 +5,11 @@ import {
   BlindfoldStage,
   HintInfo,
   LuxuryFinishId,
+  MoveStamp,
   PieceColor,
   PieceStyleId,
   PieceType,
+  PremoveSpec,
   XRayAnalysis,
 } from '../types/chess';
 import { ChessPiece2D } from './ChessPieces2D';
@@ -30,6 +32,11 @@ interface Board2DProps {
   xrayData?: XRayAnalysis | null;
   kothHighlight?: boolean;
   allowEmptySquareTap?: boolean;
+  allowPremove?: boolean;
+  premove?: PremoveSpec | null;
+  onSetPremove?: (pm: PremoveSpec | null) => void;
+  moveStamp?: MoveStamp | null;
+  shakeTrigger?: number;
   onMove: (from: string, to: string, promotion?: PieceType) => boolean;
   onSelectSquare?: (sq: string | null) => void;
 }
@@ -49,6 +56,7 @@ function sqToCoords(sq: string, orientation: PieceColor): { x: number; y: number
 interface ActiveDrag {
   from: string;
   piece: { type: PieceType; color: PieceColor };
+  isPremoveDrag: boolean;
   squareSize: number;
   initialX: number;
   initialY: number;
@@ -71,10 +79,16 @@ const Board2DInner: React.FC<Board2DProps> = ({
   xrayData = null,
   kothHighlight = false,
   allowEmptySquareTap = false,
+  allowPremove = false,
+  premove = null,
+  onSetPremove,
+  moveStamp = null,
+  shakeTrigger = 0,
   onMove,
   onSelectSquare,
 }) => {
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [premoveOrigin, setPremoveOrigin] = useState<string | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: string;
     to: string;
@@ -82,12 +96,14 @@ const Board2DInner: React.FC<Board2DProps> = ({
   } | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
   const [hoverSquare, setHoverSquare] = useState<string | null>(null);
+  const [isShaking, setIsShaking] = useState(false);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const dragLayerRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<{
     from: string;
     piece: { type: PieceType; color: PieceColor };
+    isPremoveDrag: boolean;
     wasAlreadySelected: boolean;
     startX: number;
     startY: number;
@@ -103,6 +119,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
   const turn = chess.turn();
   const finishSpec = useMemo(() => getFinishSpec(luxuryFinish), [luxuryFinish]);
 
+  const isPremoveTurn = allowPremove && turn !== orientation;
+
   const legalTargets = useMemo(() => {
     if (!selectedSquare) return new Map<string, { isCapture: boolean; needsPromo: boolean }>();
     const moves = chess.moves({ square: selectedSquare as Square, verbose: true });
@@ -117,13 +135,22 @@ const Board2DInner: React.FC<Board2DProps> = ({
     return map;
   }, [chess, selectedSquare]);
 
-  // Clear selection smoothly if turn or position resets externally
+  // Clear local selection cleanly when FEN changes
   useEffect(() => {
     setSelectedSquare(null);
+    setPremoveOrigin(null);
     setActiveDrag(null);
     setHoverSquare(null);
     dragSessionRef.current = null;
   }, [fen]);
+
+  // Trigger subtle damped board micro-shake on checkmate / brilliancy
+  useEffect(() => {
+    if (!shakeTrigger) return;
+    setIsShaking(true);
+    const id = window.setTimeout(() => setIsShaking(false), 260);
+    return () => clearTimeout(id);
+  }, [shakeTrigger]);
 
   const orderedRows = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
   const orderedCols = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
@@ -185,6 +212,40 @@ const Board2DInner: React.FC<Board2DProps> = ({
       onSelectSquare?.(sqName);
       return;
     }
+
+    // Premove queue interaction while waiting for opponent
+    if (isPremoveTurn && !pendingPromotion) {
+      if (premoveOrigin && premoveOrigin !== sqName) {
+        onSetPremove?.({ from: premoveOrigin, to: sqName });
+        setPremoveOrigin(null);
+        return;
+      }
+      if (piece && piece.color === orientation) {
+        const rect = gridRef.current?.getBoundingClientRect();
+        const wasSelected = premoveOrigin === sqName;
+        setPremoveOrigin(wasSelected ? null : sqName);
+        if (rect) {
+          dragSessionRef.current = {
+            from: sqName,
+            piece,
+            isPremoveDrag: true,
+            wasAlreadySelected: wasSelected,
+            startX: e.clientX,
+            startY: e.clientY,
+            rect,
+            isDragging: false,
+            pointerId: e.pointerId,
+          };
+        }
+        return;
+      }
+      if (premove) {
+        onSetPremove?.(null);
+      }
+      setPremoveOrigin(null);
+      return;
+    }
+
     if (!interactive || pendingPromotion) return;
 
     // Instant tap-to-move if a piece is already selected and user taps a legal destination
@@ -204,6 +265,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
         dragSessionRef.current = {
           from: sqName,
           piece,
+          isPremoveDrag: false,
           wasAlreadySelected: wasSelected,
           startX: e.clientX,
           startY: e.clientY,
@@ -231,6 +293,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
         setActiveDrag({
           from: session.from,
           piece: session.piece,
+          isPremoveDrag: session.isPremoveDrag,
           squareSize: session.rect.width / 8,
           initialX: e.clientX - session.rect.left,
           initialY: e.clientY - session.rect.top,
@@ -257,13 +320,21 @@ const Board2DInner: React.FC<Board2DProps> = ({
         const dropSq = getSquareFromPoint(e.clientX, e.clientY, session.rect);
         setActiveDrag(null);
         setHoverSquare(null);
-        if (dropSq && dropSq !== session.from && legalTargets.has(dropSq)) {
+        if (session.isPremoveDrag) {
+          if (dropSq && dropSq !== session.from) {
+            onSetPremove?.({ from: session.from, to: dropSq });
+          }
+          setPremoveOrigin(null);
+        } else if (dropSq && dropSq !== session.from && legalTargets.has(dropSq)) {
           attemptMove(session.from, dropSq, true);
         }
       } else if (session.wasAlreadySelected) {
-        // Second tap on same piece toggles selection off cleanly
-        setSelectedSquare(null);
-        onSelectSquare?.(null);
+        if (session.isPremoveDrag) {
+          setPremoveOrigin(null);
+        } else {
+          setSelectedSquare(null);
+          onSelectSquare?.(null);
+        }
       }
     };
 
@@ -275,7 +346,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [attemptMove, getSquareFromPoint, legalTargets, onSelectSquare]);
+  }, [attemptMove, getSquareFromPoint, legalTargets, onSelectSquare, onSetPremove]);
 
   const handleSquareKeyDown = (
     e: React.KeyboardEvent<HTMLButtonElement>,
@@ -326,26 +397,52 @@ const Board2DInner: React.FC<Board2DProps> = ({
     };
   }, [hint, orientation]);
 
-  const lightSquareStyle = useMemo(
-    () => ({
-      backgroundColor: finishSpec.boardLightHex[0],
-      backgroundImage: `radial-gradient(ellipse at 72% 28%, rgba(255,255,255,0.85) 0%, transparent 65%), linear-gradient(132deg, transparent 22%, rgba(0,0,0,0.07) 24%, rgba(0,0,0,0.02) 25.5%, transparent 28%), linear-gradient(180deg, ${finishSpec.boardLightHex[0]} 0%, ${finishSpec.boardLightHex[1]} 100%)`,
-    }),
-    [finishSpec]
-  );
+  const getSquareStyle = useCallback(
+    (r: number, c: number, isLight: boolean): React.CSSProperties => {
+      const seedAngle = 116 + ((r * 17 + c * 31) % 34);
+      const crossAngle = 36 + ((r * 23 + c * 11) % 28);
+      const spotX = 20 + ((r * 29 + c * 19) % 58);
+      const spotY = 18 + ((r * 13 + c * 37) % 60);
 
-  const darkSquareStyle = useMemo(
-    () => ({
-      backgroundColor: finishSpec.boardDarkHex[1],
-      backgroundImage: `radial-gradient(ellipse at 24% 20%, rgba(255,255,255,0.12) 0%, transparent 56%), linear-gradient(127deg, transparent 31%, rgba(255,255,255,0.09) 34%, rgba(255,255,255,0.02) 36%, transparent 39%), linear-gradient(180deg, ${finishSpec.boardDarkHex[0]} 0%, ${finishSpec.boardDarkHex[1]} 100%)`,
-    }),
+      if (isLight) {
+        return {
+          backgroundColor: finishSpec.boardLightHex[0],
+          backgroundImage: [
+            `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.48) 0%, transparent 66%)`,
+            `linear-gradient(${seedAngle}deg, transparent 22%, ${finishSpec.lightVeinRgba} 24.5%, transparent 28%)`,
+            `linear-gradient(${crossAngle}deg, transparent 58%, ${finishSpec.lightVeinRgba} 60.5%, transparent 63.5%)`,
+            `linear-gradient(175deg, ${finishSpec.boardLightHex[0]} 0%, ${finishSpec.boardLightHex[1]} 100%)`,
+          ].join(', '),
+        };
+      }
+
+      return {
+        backgroundColor: finishSpec.boardDarkHex[1],
+        backgroundImage: [
+          `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.065) 0%, transparent 60%)`,
+          `linear-gradient(${seedAngle}deg, transparent 29%, ${finishSpec.darkVeinRgba} 32%, transparent 35.5%)`,
+          `linear-gradient(${crossAngle}deg, transparent 62%, ${finishSpec.darkVeinRgba} 64.5%, transparent 67.5%)`,
+          `linear-gradient(175deg, ${finishSpec.boardDarkHex[0]} 0%, ${finishSpec.boardDarkHex[1]} 100%)`,
+        ].join(', '),
+      };
+    },
     [finishSpec]
   );
 
   return (
-    <div className="relative w-full aspect-square p-[7px] rounded-2xl marble-frame border border-white/20 select-none touch-none">
-      {/* Inner Metallic Inlay Rim */}
-      <div className="relative w-full h-full rounded-[10px] overflow-hidden ring-1 ring-white/35 shadow-[inset_0_0_12px_rgba(0,0,0,0.4)]">
+    <div
+      style={{ background: finishSpec.frameGradient }}
+      className={`relative w-full aspect-square p-[8px] rounded-[20px] marble-frame select-none touch-none ${
+        isShaking ? 'animate-board-shake' : ''
+      }`}
+    >
+      {/* Recessed Museum Plinth Playing Field */}
+      <div
+        style={{
+          boxShadow: `inset 0 0 0 1px ${finishSpec.inlayAccentRgba}, inset 0 2px 12px rgba(0,0,0,0.55)`,
+        }}
+        className="relative w-full h-full rounded-[12px] overflow-hidden bg-black/90"
+      >
         <div ref={gridRef} className="grid grid-cols-8 grid-rows-8 w-full h-full">
           {orderedRows.map((r, visualRowIdx) =>
             orderedCols.map((c, visualColIdx) => {
@@ -353,13 +450,18 @@ const Board2DInner: React.FC<Board2DProps> = ({
               const isLight = (r + c) % 2 === 0;
               const piece = board[r][c];
               const isBeingDragged = activeDrag?.from === sqName;
-              const isSelected = selectedSquare === sqName;
+              const isSelected = selectedSquare === sqName || premoveOrigin === sqName;
+              const isPremoveSq = premove?.from === sqName || premove?.to === sqName;
               const isLastFrom = lastMove?.from === sqName;
               const isLastTo = lastMove?.to === sqName;
               const legalInfo = legalTargets.get(sqName);
               const isLegal = Boolean(legalInfo);
               const isCaptureTarget = Boolean(legalInfo?.isCapture);
-              const isDragHover = Boolean(activeDrag && hoverSquare === sqName && isLegal);
+              const isDragHover = Boolean(
+                activeDrag &&
+                  hoverSquare === sqName &&
+                  (activeDrag.isPremoveDrag ? sqName !== activeDrag.from : isLegal)
+              );
               const isHintSquare = hint?.from === sqName || hint?.to === sqName;
               const isCustomHighlight = highlightSquares.includes(sqName);
               const isFogged = Boolean(fogVisibleSquares && !fogVisibleSquares.has(sqName));
@@ -371,6 +473,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
               const isContested = !isFogged && Boolean(xrayData?.contested.includes(sqName));
               const isKingInCheck =
                 !isFogged && inCheck && piece?.type === 'k' && piece.color === turn;
+              const stampForSq = !isFogged && moveStamp && moveStamp.square === sqName ? moveStamp : null;
 
               const showRankLabel = showCoordinates && visualColIdx === 0;
               const showFileLabel = showCoordinates && visualRowIdx === 7;
@@ -388,55 +491,78 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   }
                   onKeyDown={(e) => handleSquareKeyDown(e, sqName, piece?.color)}
                   aria-label={`Square ${sqName}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}`}
-                  style={isLight ? lightSquareStyle : darkSquareStyle}
-                  className="relative w-full h-full flex items-center justify-center touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
+                  style={getSquareStyle(r, c, isLight)}
+                  className={`relative w-full h-full flex items-center justify-center touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D8B979] ${
+                    isLight
+                      ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                      : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]'
+                  }`}
                 >
-                  {/* Last Move Contrasting Monochrome Wash */}
+                  {/* Last Move Champagne-Amber Translucent Highlight */}
                   {(isLastFrom || isLastTo) && (
                     <div
-                      className={`absolute inset-0 pointer-events-none ${
-                        isLight ? 'bg-black/[0.12]' : 'bg-white/[0.18]'
-                      }`}
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: isLight
+                          ? 'rgba(202, 162, 88, 0.28)'
+                          : 'rgba(214, 174, 98, 0.24)',
+                      }}
                     />
                   )}
 
-                  {/* Selected Square or Active Drag Hover Rim */}
+                  {/* Armed Premove Royal Plum Wash */}
+                  {isPremoveSq && (
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: isLight
+                          ? 'rgba(139, 92, 246, 0.30)'
+                          : 'rgba(167, 139, 250, 0.28)',
+                        boxShadow: 'inset 0 0 0 1.5px rgba(196, 181, 253, 0.65)',
+                      }}
+                    />
+                  )}
+
+                  {/* Selected Square or Active Drag Hover Illumination */}
                   {(isSelected || isDragHover) && (
                     <div
-                      className={`absolute inset-0 pointer-events-none ring-2 ring-inset ${
-                        isLight ? 'bg-black/[0.14] ring-black/85' : 'bg-white/[0.20] ring-white/90'
-                      }`}
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background: isLight
+                          ? 'rgba(202, 162, 88, 0.36)'
+                          : 'rgba(218, 178, 102, 0.30)',
+                        boxShadow: 'inset 0 0 0 2px rgba(218, 180, 106, 0.85)',
+                      }}
                     />
                   )}
 
                   {/* Hint / Lesson Square Illumination */}
                   {(isHintSquare || isCustomHighlight) && (
                     <div
-                      className={`absolute inset-[2px] border-2 rounded-[3px] pointer-events-none ${
-                        isLight
-                          ? 'border-black/80 bg-black/[0.08]'
-                          : 'border-white/90 bg-white/[0.12]'
-                      }`}
-                    />
-                  )}
-
-                  {/* King in Check Radiant Monochrome Ring */}
-                  {isKingInCheck && (
-                    <div
-                      className="absolute inset-0 pointer-events-none"
+                      className="absolute inset-[2px] rounded-[4px] pointer-events-none"
                       style={{
-                        background: isLight
-                          ? 'radial-gradient(circle, rgba(9,9,11,0.42) 0%, rgba(9,9,11,0.14) 58%, transparent 78%)'
-                          : 'radial-gradient(circle, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0.18) 58%, transparent 78%)',
+                        border: '2px solid rgba(224, 188, 114, 0.92)',
+                        background: isLight ? 'rgba(208, 168, 92, 0.16)' : 'rgba(224, 188, 114, 0.14)',
                       }}
                     />
                   )}
 
-                  {/* Bold Coordinate Labels */}
+                  {/* King in Check Crimson-Ruby Radial Aura */}
+                  {isKingInCheck && (
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background:
+                          'radial-gradient(circle, rgba(220,38,38,0.72) 0%, rgba(185,28,28,0.34) 55%, transparent 80%)',
+                      }}
+                    />
+                  )}
+
+                  {/* Subtle Engraved Coordinate Labels */}
                   {showRankLabel && (
                     <span
-                      className={`absolute top-[2px] left-[3px] text-[9.5px] font-mono-tabular font-bold leading-none pointer-events-none ${
-                        isLight ? 'text-zinc-600' : 'text-zinc-300'
+                      className={`absolute top-[2px] left-[3.5px] text-[9px] font-mono-tabular font-bold leading-none pointer-events-none ${
+                        isLight ? 'text-[#5C5447]/80' : 'text-[#C8C2B4]/75'
                       }`}
                     >
                       {RANKS[r]}
@@ -444,8 +570,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   )}
                   {showFileLabel && (
                     <span
-                      className={`absolute bottom-[2px] right-[3px] text-[9.5px] font-mono-tabular font-bold leading-none pointer-events-none ${
-                        isLight ? 'text-zinc-600' : 'text-zinc-300'
+                      className={`absolute bottom-[2px] right-[3.5px] text-[9px] font-mono-tabular font-bold leading-none pointer-events-none ${
+                        isLight ? 'text-[#5C5447]/80' : 'text-[#C8C2B4]/75'
                       }`}
                     >
                       {FILES[c]}
@@ -456,9 +582,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   {isLastTo && lastMove?.captured && lastMove.capturedColor && (
                     <>
                       <div
-                        className={`absolute inset-2 rounded-full border-2 animate-capture-burst pointer-events-none ${
-                          isLight ? 'border-black/60' : 'border-white/75'
-                        }`}
+                        className="absolute inset-2 rounded-full border-2 animate-capture-burst pointer-events-none"
+                        style={{ borderColor: 'rgba(218, 182, 112, 0.85)' }}
                       />
                       <motion.div
                         key={`cap-${lastMove.from}-${lastMove.to}-${fen}`}
@@ -480,9 +605,11 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   {/* King of the Hill Center Summit Marker */}
                   {isHillSquare && (
                     <div
-                      className={`absolute inset-[3px] border border-dashed rounded-[4px] pointer-events-none ${
-                        isLight ? 'border-black/45 bg-black/[0.04]' : 'border-white/55 bg-white/[0.06]'
-                      }`}
+                      className="absolute inset-[3px] border border-dashed rounded-[4px] pointer-events-none"
+                      style={{
+                        borderColor: isLight ? 'rgba(130, 100, 48, 0.55)' : 'rgba(218, 182, 112, 0.55)',
+                        background: isLight ? 'rgba(130, 100, 48, 0.06)' : 'rgba(218, 182, 112, 0.07)',
+                      }}
                     />
                   )}
 
@@ -490,30 +617,24 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   {isHangingOwn && (
                     <>
                       <div
-                        className={`absolute inset-[4%] rounded-full border-2 border-dashed pointer-events-none z-20 ${
-                          isLight ? 'border-black' : 'border-white'
-                        }`}
+                        className="absolute inset-[5%] rounded-full border-2 border-dashed pointer-events-none z-20"
+                        style={{ borderColor: 'rgba(239, 68, 68, 0.9)' }}
                       />
-                      <span
-                        className={`absolute top-[2px] right-[3px] z-20 text-[9px] font-mono-tabular font-extrabold leading-none pointer-events-none ${
-                          isLight ? 'text-black' : 'text-white'
-                        }`}
-                      >
+                      <span className="absolute top-[2px] right-[3px] z-20 text-[9px] font-mono-tabular font-extrabold leading-none pointer-events-none text-red-500">
                         !
                       </span>
                     </>
                   )}
                   {isHangingEnemy && (
                     <div
-                      className={`absolute inset-[6%] rounded-[5px] border-[1.75px] pointer-events-none z-20 ${
-                        isLight ? 'border-black/85' : 'border-white/90'
-                      }`}
+                      className="absolute inset-[6%] rounded-[5px] border-[1.75px] pointer-events-none z-20"
+                      style={{ borderColor: 'rgba(218, 182, 112, 0.9)' }}
                     />
                   )}
                   {isContested && !isHangingOwn && !isHangingEnemy && (
                     <div
                       className={`absolute bottom-[3px] left-[3px] w-1.5 h-1.5 rounded-full pointer-events-none z-20 ${
-                        isLight ? 'bg-black/75' : 'bg-white/85'
+                        isLight ? 'bg-zinc-700/75' : 'bg-zinc-300/80'
                       }`}
                     />
                   )}
@@ -521,9 +642,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   {/* Bounty Target Crosshair Ring */}
                   {isBounty && (
                     <div
-                      className={`absolute inset-[5%] rounded-full border-[1.5px] border-dashed pointer-events-none z-20 ${
-                        isLight ? 'border-black' : 'border-white'
-                      }`}
+                      className="absolute inset-[5%] rounded-full border-[1.5px] border-dashed pointer-events-none z-20"
+                      style={{ borderColor: 'rgba(218, 182, 112, 0.92)' }}
                     />
                   )}
 
@@ -542,8 +662,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                         scale: isSelected ? 1.08 : 1,
                         opacity: isBeingDragged ? 0.22 : 1,
                       }}
-                      transition={{ type: 'spring', stiffness: 600, damping: 36, mass: 0.5 }}
-                      className="relative z-10 w-[84%] h-[84%] pointer-events-none gpu-layer"
+                      transition={{ type: 'spring', stiffness: 620, damping: 38, mass: 0.48 }}
+                      className="relative z-10 w-[86%] h-[86%] pointer-events-none gpu-layer"
                     >
                       <ChessPiece2D
                         type={piece.type}
@@ -555,10 +675,33 @@ const Board2DInner: React.FC<Board2DProps> = ({
                     </motion.div>
                   )}
 
+                  {/* Live Move Stamp Callout (!!, !, ?!, ?, ??) */}
+                  {stampForSq && (
+                    <motion.div
+                      key={`stamp-${stampForSq.square}-${stampForSq.badge}-${fen}`}
+                      initial={{ scale: 0.35, opacity: 0, y: 4 }}
+                      animate={{ scale: 1, opacity: 1, y: 0 }}
+                      transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                      className={`absolute top-[2px] right-[2px] z-30 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-[9.5px] font-mono-tabular font-black shadow-lg pointer-events-none ${
+                        stampForSq.badge === '!!'
+                          ? 'bg-[#E5C374] text-[#09090B]'
+                          : stampForSq.badge === '!'
+                            ? 'bg-emerald-400 text-[#09090B]'
+                            : stampForSq.badge === '?!'
+                              ? 'bg-amber-400 text-[#09090B]'
+                              : stampForSq.badge === '?'
+                                ? 'bg-orange-400 text-[#09090B]'
+                                : 'bg-red-500 text-white'
+                      }`}
+                    >
+                      {stampForSq.badge}
+                    </motion.div>
+                  )}
+
                   {/* Fog of War Shadow Veil */}
                   {isFogged && (
                     <div
-                      className="absolute inset-0 z-25 pointer-events-none bg-[#050507]/86"
+                      className="absolute inset-0 z-25 pointer-events-none bg-[#050507]/88"
                       style={{
                         backgroundImage:
                           'radial-gradient(circle at 50% 50%, rgba(255,255,255,0.03) 0%, rgba(0,0,0,0.92) 85%)',
@@ -566,23 +709,29 @@ const Board2DInner: React.FC<Board2DProps> = ({
                     />
                   )}
 
-                  {/* Legal Move Indicator */}
+                  {/* Dimensional Jewel Legal Move Indicator */}
                   {isLegal && !isCaptureTarget && (
                     <div
-                      className={`relative z-20 w-[26%] h-[26%] rounded-full pointer-events-none ${
-                        isLight
-                          ? 'bg-black/35 ring-1 ring-white/60'
-                          : 'bg-white/65 shadow-[0_0_8px_rgba(255,255,255,0.45)]'
-                      }`}
+                      className="relative z-20 w-[25%] h-[25%] rounded-full pointer-events-none"
+                      style={{
+                        background: isLight
+                          ? 'radial-gradient(circle at 35% 35%, rgba(64, 54, 40, 0.62), rgba(22, 18, 12, 0.45))'
+                          : 'radial-gradient(circle at 35% 35%, rgba(238, 214, 162, 0.82), rgba(182, 148, 86, 0.55))',
+                        boxShadow: isLight
+                          ? '0 1px 2px rgba(255,255,255,0.3)'
+                          : '0 0 8px rgba(218, 182, 112, 0.4)',
+                      }}
                     />
                   )}
                   {isLegal && isCaptureTarget && (
                     <div
-                      className={`absolute inset-[7%] z-20 rounded-full border-[2.5px] pointer-events-none ${
-                        isLight
-                          ? 'border-black/70'
-                          : 'border-white/85 shadow-[0_0_10px_rgba(255,255,255,0.35)]'
-                      }`}
+                      className="absolute inset-[7%] z-20 rounded-full border-[2.5px] pointer-events-none"
+                      style={{
+                        borderColor: isLight
+                          ? 'rgba(138, 96, 36, 0.78)'
+                          : 'rgba(224, 188, 116, 0.85)',
+                        boxShadow: 'inset 0 0 6px rgba(0,0,0,0.22)',
+                      }}
                     />
                   )}
                 </button>
@@ -591,18 +740,28 @@ const Board2DInner: React.FC<Board2DProps> = ({
           )}
         </div>
 
+        {/* Continuous Subtle Studio Glaze & Corner Depth Vignette across the Marble Surface */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none z-20 rounded-[12px]"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(255,255,255,0.055) 0%, transparent 42%, rgba(0,0,0,0.14) 100%)',
+          }}
+        />
+
         {/* Floating GPU-Translated Dragged Piece */}
         {activeDrag && (
           <div
             ref={dragLayerRef}
             style={{
-              width: `${activeDrag.squareSize * 0.96}px`,
-              height: `${activeDrag.squareSize * 0.96}px`,
-              marginLeft: `${-activeDrag.squareSize * 0.48}px`,
-              marginTop: `${-activeDrag.squareSize * 0.56}px`,
+              width: `${activeDrag.squareSize * 0.98}px`,
+              height: `${activeDrag.squareSize * 0.98}px`,
+              marginLeft: `${-activeDrag.squareSize * 0.49}px`,
+              marginTop: `${-activeDrag.squareSize * 0.57}px`,
               transform: `translate3d(${activeDrag.initialX}px, ${activeDrag.initialY}px, 0)`,
             }}
-            className="absolute top-0 left-0 z-40 pointer-events-none gpu-layer drop-shadow-[0_12px_18px_rgba(0,0,0,0.65)] scale-110"
+            className="absolute top-0 left-0 z-40 pointer-events-none gpu-layer drop-shadow-[0_14px_20px_rgba(0,0,0,0.72)] scale-110"
           >
             <ChessPiece2D
               type={activeDrag.piece.type}
@@ -614,22 +773,27 @@ const Board2DInner: React.FC<Board2DProps> = ({
           </div>
         )}
 
-        {/* Computer Hint / Analysis Vector Arrow */}
+        {/* Computer Hint / Analysis Tapered Champagne-Gold Vector Arrow */}
         {hintCoords && (
           <svg
             viewBox="0 0 100 100"
-            className="absolute inset-0 w-full h-full pointer-events-none z-30"
+            className="absolute inset-0 w-full h-full pointer-events-none z-30 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
           >
             <defs>
               <marker
-                id="hint-arrowhead-light"
-                markerWidth="4"
-                markerHeight="4"
-                refX="2.5"
-                refY="2"
+                id="hint-arrowhead-gold"
+                markerWidth="4.2"
+                markerHeight="4.2"
+                refX="2.4"
+                refY="2.1"
                 orient="auto"
               >
-                <polygon points="0 0, 4 2, 0 4" fill="#18181B" stroke="#FFFFFF" strokeWidth="0.4" />
+                <polygon
+                  points="0 0, 4.2 2.1, 0 4.2"
+                  fill="#E4C178"
+                  stroke="#181410"
+                  strokeWidth="0.35"
+                />
               </marker>
             </defs>
             <line
@@ -637,26 +801,26 @@ const Board2DInner: React.FC<Board2DProps> = ({
               y1={hintCoords.from.y}
               x2={hintCoords.to.x}
               y2={hintCoords.to.y}
-              stroke="#FFFFFF"
-              strokeWidth="2.8"
+              stroke="#14110D"
+              strokeWidth="2.9"
               strokeLinecap="round"
-              opacity="0.7"
+              opacity="0.78"
             />
             <line
               x1={hintCoords.from.x}
               y1={hintCoords.from.y}
               x2={hintCoords.to.x}
               y2={hintCoords.to.y}
-              stroke="#18181B"
-              strokeWidth="1.4"
+              stroke="#E4C178"
+              strokeWidth="1.6"
               strokeLinecap="round"
-              opacity="0.95"
-              markerEnd="url(#hint-arrowhead-light)"
+              opacity="0.96"
+              markerEnd="url(#hint-arrowhead-gold)"
             />
           </svg>
         )}
 
-        {/* Smooth Promotion Selector Overlay */}
+        {/* Smooth Dark Obsidian Promotion Selector Overlay */}
         <AnimatePresence>
           {pendingPromotion && (
             <motion.div
@@ -664,17 +828,17 @@ const Board2DInner: React.FC<Board2DProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.14 }}
-              className="absolute inset-0 z-40 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+              className="absolute inset-0 z-40 bg-black/68 backdrop-blur-[3px] flex items-center justify-center p-4"
             >
               <motion.div
                 initial={{ opacity: 0, scale: 0.94, y: 6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.94, y: 6 }}
                 transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-white border border-black/15 rounded-2xl p-4 shadow-2xl w-full max-w-[260px]"
+                className="obsidian-glass-card rounded-2xl p-4 shadow-2xl w-full max-w-[264px]"
               >
-                <p className="text-xs text-zinc-700 font-extrabold text-center mb-3 tracking-wide">
-                  Select Promotion Piece
+                <p className="text-xs text-[#E5C98B] font-bold text-center mb-3 tracking-wide">
+                  Promote Pawn
                 </p>
                 <div className="grid grid-cols-4 gap-2">
                   {(['q', 'r', 'b', 'n'] as PieceType[]).map((pType) => (
@@ -687,7 +851,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
                         setSelectedSquare(null);
                         onSelectSquare?.(null);
                       }}
-                      className="aspect-square rounded-xl bg-[#F4F4F6] hover:bg-zinc-200 border border-black/10 p-2 flex items-center justify-center transition-transform transition-colors duration-150 active:scale-95"
+                      className="aspect-square rounded-xl bg-white/10 hover:bg-white/20 p-2 flex items-center justify-center transition-transform transition-colors duration-150 active:scale-95"
                     >
                       <ChessPiece2D
                         type={pType}

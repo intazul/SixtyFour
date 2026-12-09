@@ -3,10 +3,8 @@ import { ArrowLeft, Lock, Check } from 'lucide-react';
 import { LUXURY_FINISHES } from '../data/skins';
 import {
   AppSettings,
-  CameraPreset,
   PieceStyleId,
   PlayerStats,
-  VisualMode,
 } from '../types/chess';
 import { ChessPiece2D } from './ChessPieces2D';
 
@@ -83,12 +81,12 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   type="button"
                   disabled={!unlocked}
                   onClick={() => unlocked && onUpdateSettings({ luxuryFinish: fin.id })}
-                  className={`p-3 rounded-2xl border text-left active:scale-[0.98] transition-transform transition-colors duration-150 flex flex-col justify-between gap-2 ${
+                  className={`p-3 rounded-2xl text-left active:scale-[0.98] transition-transform transition-colors duration-150 flex flex-col justify-between gap-2 ${
                     active
-                      ? 'bg-white text-black border-white shadow-lg'
+                      ? 'bg-[#EAD5A8] text-[#09090B] shadow-lg'
                       : unlocked
-                        ? 'obsidian-glass-card text-white hover:border-white/45'
-                        : 'bg-black/45 text-zinc-400 border-white/10 opacity-85 cursor-not-allowed'
+                        ? 'obsidian-glass-card text-white hover:bg-black/75'
+                        : 'bg-black/45 text-zinc-400 opacity-85 cursor-not-allowed'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -103,13 +101,13 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   {/* Finish Swatch Preview */}
                   <div className="flex items-center gap-1.5">
                     <span
-                      className="w-5 h-5 rounded-md border border-black/30"
+                      className="w-5 h-5 rounded-md border border-black/35"
                       style={{
                         background: `linear-gradient(135deg, ${fin.whitePieceStops[0]}, ${fin.whitePieceStops[2]})`,
                       }}
                     />
                     <span
-                      className="w-5 h-5 rounded-md border border-white/30"
+                      className="w-5 h-5 rounded-md border border-black/40"
                       style={{
                         background: `linear-gradient(135deg, ${fin.blackPieceStops[0]}, ${fin.blackPieceStops[2]})`,
                       }}
@@ -135,7 +133,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
               Metallic Piece Styles
             </h3>
             <p className="text-[11px] font-extrabold text-zinc-300 mt-0.5">
-              Applies across both 2D and 3D marble boards
+              Crafted for the luxury 2D marble tournament board
             </p>
           </div>
 
@@ -147,10 +145,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   key={style.id}
                   type="button"
                   onClick={() => onUpdateSettings({ pieceStyle: style.id })}
-                  className={`w-full p-3.5 rounded-2xl border text-left active:scale-[0.985] transition-transform transition-colors duration-150 obsidian-glass-card ${
+                  className={`w-full p-3.5 rounded-2xl text-left active:scale-[0.985] transition-transform transition-colors duration-150 obsidian-glass-card ${
                     active
-                      ? 'border-white ring-[1.5px] ring-white'
-                      : 'border-white/16 hover:border-white/40'
+                      ? 'bg-white/10 shadow-[0_10px_28px_rgba(0,0,0,0.85)]'
+                      : 'hover:bg-black/75'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2.5">
@@ -164,7 +162,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   </div>
 
                   {/* Live Mini Board Preview Strip */}
-                  <div className="grid grid-cols-6 gap-1 p-1.5 rounded-xl bg-black/65 border border-white/14">
+                  <div className="grid grid-cols-6 gap-1 p-1.5 rounded-xl bg-black/65">
                     {(['k', 'q', 'r', 'b', 'n', 'p'] as const).map((p, idx) => (
                       <div
                         key={p}
@@ -187,57 +185,8 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
           </div>
         </div>
 
-        {/* Default Visual Dimension & 3D Camera */}
-        <div className="space-y-2.5">
-          <p className="text-xs font-black uppercase tracking-[0.14em] text-white">Board Presentation</p>
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                { id: '2d', label: '2D Minimal Marble' },
-                { id: '3d', label: '3D Spatial Studio' },
-              ] as { id: VisualMode; label: string }[]
-            ).map((vm) => (
-              <button
-                key={vm.id}
-                type="button"
-                onClick={() => onUpdateSettings({ visualMode: vm.id })}
-                className={`h-10 rounded-xl border text-xs font-black active:scale-[0.98] transition-transform transition-colors duration-150 ${
-                  settings.visualMode === vm.id
-                    ? 'bg-white text-black border-white'
-                    : 'obsidian-glass-card text-white hover:border-white/45'
-                }`}
-              >
-                {vm.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                { id: 'classic', label: 'Classic' },
-                { id: 'low', label: 'Low Angle' },
-                { id: 'overhead', label: 'Overhead' },
-              ] as { id: CameraPreset; label: string }[]
-            ).map((cam) => (
-              <button
-                key={cam.id}
-                type="button"
-                onClick={() => onUpdateSettings({ cameraPreset: cam.id })}
-                className={`h-10 rounded-xl border text-xs font-black active:scale-[0.98] transition-transform transition-colors duration-150 ${
-                  settings.cameraPreset === cam.id
-                    ? 'bg-white text-black border-white'
-                    : 'obsidian-glass-card text-white hover:border-white/45'
-                }`}
-              >
-                {cam.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {/* Tactile & Teaching Preferences */}
-        <div className="luxury-card rounded-2xl divide-y divide-white/12">
+        <div className="luxury-card rounded-2xl divide-y divide-black/45">
           {(
             [
               {
@@ -279,13 +228,13 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   role="switch"
                   aria-checked={on}
                   onClick={() => onUpdateSettings({ [item.key]: !on })}
-                  className={`w-11 h-6 rounded-full p-0.5 transition-colors duration-150 shrink-0 border ${
-                    on ? 'bg-white border-white' : 'bg-black/60 border-white/25'
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors duration-150 shrink-0 ${
+                    on ? 'bg-[#EAD5A8]' : 'bg-black/65'
                   }`}
                 >
                   <div
                     className={`w-5 h-5 rounded-full shadow-sm transition-transform duration-150 ${
-                      on ? 'bg-black translate-x-5' : 'bg-zinc-300 translate-x-0'
+                      on ? 'bg-[#09090B] translate-x-5' : 'bg-zinc-300 translate-x-0'
                     }`}
                   />
                 </button>
@@ -310,7 +259,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="w-full h-10 rounded-xl border border-white/20 text-xs font-black text-zinc-200 hover:text-white hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150"
+              className="w-full h-10 rounded-xl bg-black/55 text-xs font-black text-zinc-200 hover:text-white hover:bg-black/75 active:scale-[0.985] transition-transform transition-colors duration-150"
             >
               Reset Local ELO & Match History
             </button>
@@ -319,7 +268,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white active:scale-95 transition-transform duration-150"
+                className="h-10 rounded-xl bg-black/60 text-xs font-black text-white active:scale-95 transition-transform duration-150"
               >
                 Cancel
               </button>
@@ -329,7 +278,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   onResetAllData();
                   setConfirmReset(false);
                 }}
-                className="h-10 rounded-xl bg-white text-black text-xs font-black active:scale-95 transition-transform duration-150"
+                className="h-10 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold active:scale-95 transition-transform duration-150"
               >
                 Confirm Reset
               </button>

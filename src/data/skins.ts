@@ -7,70 +7,73 @@ export interface LuxuryFinishSpec {
   requirementLabel: string;
   isUnlocked: (stats: PlayerStats) => boolean;
   progressText: (stats: PlayerStats) => string;
-  // 2D square & piece styling hints
+  // 2D board & piece styling tokens
   boardLightHex: [string, string];
   boardDarkHex: [string, string];
+  lightVeinRgba: string;
+  darkVeinRgba: string;
+  frameGradient: string;
+  inlayAccentRgba: string;
   whitePieceStops: [string, string, string];
   blackPieceStops: [string, string, string];
-  // 3D material modifiers
-  whiteColor3D: string;
-  blackColor3D: string;
-  metalness: number;
-  roughness: number;
-  clearcoat: number;
+  whitePieceAccent: string;
+  blackPieceAccent: string;
 }
 
 export const LUXURY_FINISHES: LuxuryFinishSpec[] = [
   {
     id: 'obsidian',
     name: 'Nero & Carrara',
-    subtitle: 'Signature jet-black marble and luminous platinum stone',
+    subtitle: 'Warm Carrara ivory marble and deep Nero obsidian stone',
     requirementLabel: 'Unlocked by default',
     isUnlocked: () => true,
     progressText: () => 'Unlocked',
-    boardLightHex: ['#FFFFFF', '#F1F1F5'],
-    boardDarkHex: ['#0C0C10', '#020203'],
-    whitePieceStops: ['#FFFFFF', '#E6E6EB', '#BCBCC4'],
-    blackPieceStops: ['#383842', '#101014', '#000000'],
-    whiteColor3D: '#F5F5F8',
-    blackColor3D: '#0B0B0E',
-    metalness: 0.86,
-    roughness: 0.24,
-    clearcoat: 0.48,
+    boardLightHex: ['#F3EFE6', '#E4DEC9'],
+    boardDarkHex: ['#1D1E23', '#0F1014'],
+    lightVeinRgba: 'rgba(92, 82, 68, 0.085)',
+    darkVeinRgba: 'rgba(235, 224, 200, 0.075)',
+    frameGradient: 'linear-gradient(145deg, #24211D 0%, #09090B 52%, #191715 100%)',
+    inlayAccentRgba: 'rgba(206, 176, 122, 0.28)',
+    whitePieceStops: ['#FFFDF9', '#EAE2D2', '#BEB29B'],
+    blackPieceStops: ['#47464A', '#1E1E22', '#0B0B0E'],
+    whitePieceAccent: '#DFD2B8',
+    blackPieceAccent: '#726C64',
   },
   {
     id: 'titanium',
     name: 'Brushed Titanium',
-    subtitle: 'Satin-milled aerospace alloy with precision matte contrast',
+    subtitle: 'Satin-milled aerospace alloy with cool graphite stone',
     requirementLabel: 'Reach 1150 ELO or win 5 matches',
     isUnlocked: (s) => s.peakElo >= 1150 || s.wins >= 5,
     progressText: (s) => `${Math.max(s.peakElo, 0)}/1150 ELO · ${s.wins}/5 Wins`,
-    boardLightHex: ['#F8F9FB', '#E3E5EA'],
-    boardDarkHex: ['#1A1C22', '#090A0D'],
-    whitePieceStops: ['#FFFFFF', '#D9DDE4', '#A4AAB6'],
-    blackPieceStops: ['#474B56', '#1E2026', '#0A0B0E'],
-    whiteColor3D: '#E8ECF2',
-    blackColor3D: '#1D1F26',
-    metalness: 0.92,
-    roughness: 0.3,
-    clearcoat: 0.25,
+    boardLightHex: ['#EAEFF5', '#D6DEE8'],
+    boardDarkHex: ['#21262F', '#11141B'],
+    lightVeinRgba: 'rgba(42, 54, 72, 0.08)',
+    darkVeinRgba: 'rgba(200, 214, 232, 0.08)',
+    frameGradient: 'linear-gradient(145deg, #252A34 0%, #0A0C10 52%, #1B2028 100%)',
+    inlayAccentRgba: 'rgba(164, 184, 210, 0.26)',
+    whitePieceStops: ['#F9FBFF', '#D8E0EA', '#A3AEBE'],
+    blackPieceStops: ['#555D6B', '#272C35', '#101318'],
+    whitePieceAccent: '#C8D2E0',
+    blackPieceAccent: '#7C889B',
   },
   {
     id: 'quartz',
     name: 'Frosted Quartz',
-    subtitle: 'Alabaster translucent-look crystal against deep slate',
+    subtitle: 'Alabaster translucent crystal against midnight slate',
     requirementLabel: 'Solve 12 puzzles or score 5+ in Rush',
     isUnlocked: (s) => s.puzzlesSolved >= 12 || (s.rushBestScore ?? 0) >= 5,
     progressText: (s) => `${s.puzzlesSolved}/12 Puzzles · Best Rush ${s.rushBestScore ?? 0}/5`,
-    boardLightHex: ['#FFFFFF', '#ECEEF4'],
-    boardDarkHex: ['#14161D', '#050608'],
-    whitePieceStops: ['#FFFFFF', '#F3F5FA', '#CFD4E0'],
-    blackPieceStops: ['#313440', '#121319', '#030305'],
-    whiteColor3D: '#FAFAFF',
-    blackColor3D: '#101218',
-    metalness: 0.68,
-    roughness: 0.14,
-    clearcoat: 0.9,
+    boardLightHex: ['#F2F5FC', '#E1E6F4'],
+    boardDarkHex: ['#1A1E2B', '#0D1018'],
+    lightVeinRgba: 'rgba(62, 74, 112, 0.075)',
+    darkVeinRgba: 'rgba(210, 222, 250, 0.08)',
+    frameGradient: 'linear-gradient(145deg, #202433 0%, #08090E 52%, #171A26 100%)',
+    inlayAccentRgba: 'rgba(184, 198, 234, 0.28)',
+    whitePieceStops: ['#FFFFFF', '#E9EEF9', '#C0CBE0'],
+    blackPieceStops: ['#474D61', '#1D212D', '#0B0D14'],
+    whitePieceAccent: '#D8E1F4',
+    blackPieceAccent: '#7B84A0',
   },
   {
     id: 'chrome',
@@ -82,15 +85,16 @@ export const LUXURY_FINISHES: LuxuryFinishSpec[] = [
       s.beat2000Bot || (s.gauntletWins ?? 0) >= 1
         ? 'Unlocked'
         : `Gauntlet Wins: ${s.gauntletWins ?? 0}/1`,
-    boardLightHex: ['#FFFFFF', '#E9EAEE'],
-    boardDarkHex: ['#070709', '#000000'],
-    whitePieceStops: ['#FFFFFF', '#F0F1F4', '#9A9CA6'],
-    blackPieceStops: ['#5A5B64', '#08080A', '#000000'],
-    whiteColor3D: '#FFFFFF',
-    blackColor3D: '#050507',
-    metalness: 0.98,
-    roughness: 0.08,
-    clearcoat: 0.95,
+    boardLightHex: ['#F4F4F6', '#E0E1E6'],
+    boardDarkHex: ['#16171B', '#08090B'],
+    lightVeinRgba: 'rgba(20, 20, 28, 0.08)',
+    darkVeinRgba: 'rgba(255, 255, 255, 0.085)',
+    frameGradient: 'linear-gradient(145deg, #2A2B32 0%, #070709 52%, #1D1E24 100%)',
+    inlayAccentRgba: 'rgba(218, 220, 228, 0.28)',
+    whitePieceStops: ['#FFFFFF', '#ECEEF2', '#A8ABB6'],
+    blackPieceStops: ['#5A5D68', '#1F2026', '#09090C'],
+    whitePieceAccent: '#D7D9E0',
+    blackPieceAccent: '#8F93A0',
   },
 ];
 

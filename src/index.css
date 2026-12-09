@@ -13,130 +13,111 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0B0B0F;
-    color: #FFFFFF;
+    background-color: #000000;
+    color: #F6F3EC;
     font-family: var(--font-sans);
-    font-weight: 800;
+    font-weight: 500;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Universal Heavy Bold Rule: every single letter and glyph across HTML & SVG renders bold */
-  *, *::before, *::after {
-    font-weight: 800 !important;
-  }
-
-  h1, h2, h3, h4, strong, b, .font-black, .font-display {
-    font-weight: 900 !important;
+  h1, h2, h3, h4, .font-display {
+    font-weight: 700;
     letter-spacing: -0.015em;
-  }
-
-  svg text, svg tspan {
-    font-weight: 800 !important;
   }
 
   button, [role="button"], a, input, select {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     font-family: inherit;
-    font-weight: 800 !important;
   }
 }
 
 .font-display {
   font-family: var(--font-display);
-  font-weight: 900 !important;
-  letter-spacing: 0.02em;
+  font-weight: 800;
+  letter-spacing: 0.025em;
 }
 
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 800 !important;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* High-Contrast Luxury Marble Squares — Jet Nero Marquina & Pure Carrara White */
+/* High-Contrast Luxury Marble Squares — Jet Nero Marquina & Warm Carrara Ivory */
 .marble-dark-square {
-  background-color: #050507;
+  background-color: #111216;
   background-image:
-    radial-gradient(ellipse at 24% 20%, rgba(255, 255, 255, 0.12) 0%, transparent 56%),
-    linear-gradient(127deg, transparent 31%, rgba(255, 255, 255, 0.11) 34%, rgba(255, 255, 255, 0.025) 36%, transparent 39%),
-    linear-gradient(218deg, transparent 58%, rgba(255, 255, 255, 0.06) 61%, transparent 64%),
-    linear-gradient(180deg, #101016 0%, #020203 100%);
+    radial-gradient(ellipse at 24% 20%, rgba(255, 255, 255, 0.09) 0%, transparent 56%),
+    linear-gradient(127deg, transparent 31%, rgba(226, 210, 178, 0.09) 34%, rgba(255, 255, 255, 0.025) 36%, transparent 39%),
+    linear-gradient(218deg, transparent 58%, rgba(255, 255, 255, 0.05) 61%, transparent 64%),
+    linear-gradient(180deg, #1D1E23 0%, #0F1014 100%);
 }
 
 .marble-light-square {
-  background-color: #FFFFFF;
+  background-color: #EFEAE0;
   background-image:
-    radial-gradient(ellipse at 72% 28%, rgba(255, 255, 255, 0.98) 0%, transparent 65%),
-    linear-gradient(132deg, transparent 22%, rgba(0, 0, 0, 0.085) 24%, rgba(0, 0, 0, 0.025) 25.5%, transparent 28%),
-    linear-gradient(48deg, transparent 56%, rgba(0, 0, 0, 0.06) 58%, transparent 61%),
-    linear-gradient(180deg, #FFFFFF 0%, #EFEFF4 100%);
+    radial-gradient(ellipse at 72% 28%, rgba(255, 255, 255, 0.85) 0%, transparent 65%),
+    linear-gradient(132deg, transparent 22%, rgba(90, 80, 64, 0.085) 24%, rgba(90, 80, 64, 0.025) 25.5%, transparent 28%),
+    linear-gradient(48deg, transparent 56%, rgba(90, 80, 64, 0.06) 58%, transparent 61%),
+    linear-gradient(180deg, #F3EFE6 0%, #E4DEC9 100%);
 }
 
 .marble-frame {
-  background: linear-gradient(145deg, #272730 0%, #040406 48%, #18181F 100%);
+  background: linear-gradient(145deg, #24211D 0%, #09090B 52%, #191715 100%);
   box-shadow:
-    0 28px 60px -12px rgba(0, 0, 0, 0.78),
-    0 8px 20px -4px rgba(0, 0, 0, 0.45),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
-    inset 0 -1.5px 0 rgba(0, 0, 0, 0.92);
+    0 28px 64px -10px rgba(0, 0, 0, 0.86),
+    0 10px 24px -6px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.95);
 }
 
-/* Grandmaster Obsidian Smoked-Glass Surfaces (GPU-optimized translucent glass) */
+/* Grandmaster Obsidian Smoked-Glass Surfaces (borderless depth over wallpaper) */
 .obsidian-glass-card {
-  background: linear-gradient(180deg, rgba(12, 12, 18, 0.56) 0%, rgba(7, 7, 11, 0.66) 100%);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    0 20px 44px -12px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.20);
-  color: #FFFFFF;
+  background: linear-gradient(180deg, rgba(12, 12, 17, 0.56) 0%, rgba(6, 6, 10, 0.72) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: none;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.78);
+  color: #F6F3EC;
 }
 
 .luxury-card {
-  background: linear-gradient(180deg, rgba(14, 14, 20, 0.60) 0%, rgba(8, 8, 12, 0.70) 100%);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow:
-    0 14px 32px -10px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  color: #FFFFFF;
+  background: linear-gradient(180deg, rgba(15, 14, 20, 0.62) 0%, rgba(8, 8, 12, 0.76) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: none;
+  box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.72);
+  color: #F6F3EC;
   contain: layout style;
 }
 
 .game-topbar {
-  background: linear-gradient(180deg, rgba(5, 5, 8, 0.58) 0%, rgba(5, 5, 8, 0.25) 72%, rgba(5, 5, 8, 0.0) 100%);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  border-bottom: none;
 }
 
+/* Brushed Champagne-Gold & Alabaster Luxury Primary CTA */
 .platinum-cta {
-  background: linear-gradient(180deg, #FFFFFF 0%, #E5E5ED 100%);
-  color: #050507;
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: linear-gradient(180deg, #F7EBD2 0%, #DFC083 100%);
+  color: #09090B;
+  border: none;
   box-shadow:
-    0 16px 34px -8px rgba(0, 0, 0, 0.72),
-    inset 0 1.5px 0 rgba(255, 255, 255, 1),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+    0 16px 34px -8px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .obsidian-cta {
-  background: linear-gradient(180deg, #272731 0%, #09090D 100%);
-  color: #FFFFFF;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    0 14px 30px -8px rgba(0, 0, 0, 0.68),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  background: linear-gradient(180deg, rgba(32, 30, 36, 0.84) 0%, rgba(10, 10, 14, 0.92) 100%);
+  color: #F2E8D5;
+  border: none;
+  box-shadow: 0 14px 30px -8px rgba(0, 0, 0, 0.76);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -166,10 +147,18 @@
   }
 }
 
+@keyframes boardShake {
+  0% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-2.5px, 1px, 0); }
+  45% { transform: translate3d(2.5px, -1px, 0); }
+  70% { transform: translate3d(-1.5px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
 @keyframes smoothFadeSlide {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.99);
+    transform: translate3d(0, 6px, 0) scale(0.994);
   }
   100% {
     opacity: 1;
@@ -178,11 +167,15 @@
 }
 
 .animate-capture-burst {
-  animation: captureBurst 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: captureBurst 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-board-shake {
+  animation: boardShake 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-smooth-enter {
-  animation: smoothFadeSlide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: smoothFadeSlide 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
   backface-visibility: hidden;
 }
