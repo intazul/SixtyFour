@@ -260,6 +260,8 @@ export default function App() {
   } | null>(null);
 
   const botTimeoutRef = useRef<number | null>(null);
+  const botWorkerRef = useRef<Worker | null>(null);
+  const workerReqIdRef = useRef<number>(0);
   const gameIdRef = useRef<number>(1);
   const playerMovesRef = useRef<number>(0);
 
@@ -630,6 +632,29 @@ export default function App() {
     ]
   );
 
+  const finishBotTurnMove = useCallback(
+    (botMove: { from: string; to: string; promotion?: string } | null, currentGameId: number) => {
+      if (gameIdRef.current !== currentGameId) return;
+      const activeChess = chessRef.current;
+      if (activeChess.isGameOver() || activeChess.turn() === playerColor) {
+        setBotThinking(false);
+        return;
+      }
+      if (botMove) {
+        try {
+          const played = activeChess.move(botMove);
+          if (played) {
+            applyMoveToBoard(played, true);
+          }
+        } catch {
+          // Ignore stale move
+        }
+      }
+      setBotThinking(false);
+    },
+    [applyMoveToBoard, playerColor]
+  );
+
   const scheduleBotTurn = useCallback(() => {
     if (gameMode === 'passplay' || gameResult) return;
     const c = chessRef.current;
@@ -637,7 +662,7 @@ export default function App() {
 
     const currentGameId = gameIdRef.current;
     setBotThinking(true);
-    const delay = 420 + Math.floor(Math.random() * 240);
+    const delay = 175 + Math.floor(Math.random() * 45);
 
     botTimeoutRef.current = window.setTimeout(() => {
       if (gameIdRef.current !== currentGameId) return;
@@ -647,16 +672,54 @@ export default function App() {
         return;
       }
 
-      const botMove = chooseBotMove(activeChess.fen(), opponent, activeChess.history().length, gameMode);
-      if (botMove) {
-        const played = activeChess.move(botMove);
-        if (played) {
-          applyMoveToBoard(played, true);
+      const fenSnap = activeChess.fen();
+      const plySnap = activeChess.history().length;
+
+      if (typeof Worker !== 'undefined') {
+        try {
+          if (!botWorkerRef.current) {
+            botWorkerRef.current = new Worker(new URL('./engine/botWorker.ts', import.meta.url), {
+              type: 'module',
+            });
+          }
+          const worker = botWorkerRef.current;
+          const reqId = ++workerReqIdRef.current;
+
+          const handleMessage = (
+            ev: MessageEvent<{ requestId: number; move: { from: string; to: string; promotion?: string } | null }>
+          ) => {
+            if (ev.data.requestId !== reqId) return;
+            worker.removeEventListener('message', handleMessage);
+            worker.removeEventListener('error', handleError);
+            finishBotTurnMove(ev.data.move, currentGameId);
+          };
+
+          const handleError = () => {
+            worker.removeEventListener('message', handleMessage);
+            worker.removeEventListener('error', handleError);
+            const fallbackMove = chooseBotMove(fenSnap, opponent, plySnap, gameMode);
+            finishBotTurnMove(fallbackMove, currentGameId);
+          };
+
+          worker.addEventListener('message', handleMessage);
+          worker.addEventListener('error', handleError);
+          worker.postMessage({
+            requestId: reqId,
+            fen: fenSnap,
+            opponent,
+            plyCount: plySnap,
+            gameMode,
+          });
+          return;
+        } catch {
+          // Fall through to synchronous calculation if Web Worker fails
         }
       }
-      setBotThinking(false);
+
+      const botMove = chooseBotMove(fenSnap, opponent, plySnap, gameMode);
+      finishBotTurnMove(botMove, currentGameId);
     }, delay);
-  }, [applyMoveToBoard, gameMode, gameResult, opponent, playerColor]);
+  }, [finishBotTurnMove, gameMode, gameResult, opponent, playerColor]);
 
   const handlePlayerMove = useCallback(
     (from: string, to: string, promotion?: PieceType): boolean => {
@@ -928,6 +991,10 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (botTimeoutRef.current) clearTimeout(botTimeoutRef.current);
+      if (botWorkerRef.current) {
+        botWorkerRef.current.terminate();
+        botWorkerRef.current = null;
+      }
     };
   }, []);
 
@@ -1100,6 +1167,13 @@ export default function App() {
 
   const currentTurn = chessRef.current.turn();
 
+  const handleBoardSquareSelect = useCallback(
+    (sq: string | null) => {
+      if (sq) triggerHaptic('select', settings.hapticsEnabled, settings.soundEnabled);
+    },
+    [settings.hapticsEnabled, settings.soundEnabled]
+  );
+
   // Dashboard Derived Signals
   const dailyStreak = useMemo(() => computeDailyStreak(stats.activityDays), [stats.activityDays]);
   const todayKey = getLocalDateKey();
@@ -1123,43 +1197,6 @@ export default function App() {
     return best;
   }, [stats.botRivalries]);
 
-  // Analysis overlay screen
-  if (analyzingState) {
-    return (
-      <div className="w-full h-[100dvh] bg-[#18181D] flex justify-center relative overflow-hidden">
-        <img
-          src="/assets/aistudio/a2ffa413-d4e1-4e53-b180-2a4b4e2a40d8_b7d7705a.jpeg"
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover object-center opacity-[0.35] brightness-[0.65] contrast-[1.25] grayscale blur-[4px] pointer-events-none select-none"
-        />
-        <div className="w-full max-w-[460px] h-full bg-[#121216] border-x border-white/15 flex flex-col overflow-hidden relative shadow-[0_28px_90px_rgba(0,0,0,0.55)]">
-          <div className="absolute inset-0 z-0 pointer-events-none select-none overflow-hidden">
-            <img
-              src="/assets/aistudio/a2ffa413-d4e1-4e53-b180-2a4b4e2a40d8_b7d7705a.jpeg"
-              alt=""
-              aria-hidden="true"
-              className="w-full h-full object-cover object-center opacity-[0.62] brightness-[0.72] contrast-[1.32] grayscale"
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/15 to-black/40" />
-          </div>
-          <div className="relative z-10 flex flex-col flex-1 h-full overflow-hidden">
-            <AnalysisView
-              match={analyzingState.match}
-              initialPly={analyzingState.initialPly}
-              pieceStyle={settings.pieceStyle}
-              luxuryFinish={settings.luxuryFinish}
-              visualMode={settings.visualMode}
-              cameraPreset={settings.cameraPreset}
-              showCoordinates={settings.showCoordinates}
-              onBack={() => setAnalyzingState(null)}
-            />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="w-full h-[100dvh] bg-[#18181D] flex justify-center overflow-hidden relative">
       {/* Darker Desktop Outer Backdrop Echo */}
@@ -1182,25 +1219,26 @@ export default function App() {
           <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/15 to-black/40" />
         </div>
         <div className="relative z-10 flex flex-col flex-1 h-full overflow-hidden">
-        <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
           {/* 1. CLEAN SINGLE-VIEW DASHBOARD */}
           {view === 'dashboard' && (
             <motion.div
               key="dashboard"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col h-full justify-between px-5 pb-5 bg-transparent overflow-y-auto no-scrollbar"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full justify-between px-5 pb-5 bg-transparent overflow-y-auto no-scrollbar gpu-layer"
             >
-              {/* Top Header with Rank Title and Streak + Stats + Settings Icons on Top-Right */}
-              <header className="flex items-center justify-between shrink-0 -mx-5 px-5 pt-4 pb-3 bg-gradient-to-b from-black/55 via-black/25 to-transparent border-b border-white/15">
+              {/* Top Transparent Obsidian Header with Etched Brand & Beveled Icon Controls */}
+              <header className="flex items-center justify-between shrink-0 -mx-5 px-5 pt-4 pb-3 game-topbar">
                 <div className="min-w-0">
-                  <span className="font-display text-[26px] font-extrabold tracking-[0.06em] text-white leading-none block drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+                  <span className="font-display text-[20px] font-black tracking-[0.06em] text-white leading-none block drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
                     SixtyFour
                   </span>
-                  <span className="text-[10.5px] uppercase tracking-[0.16em] text-zinc-200 font-bold truncate mt-1 block drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                    {brainProfile.rankTitle}
+                  <span className="text-[7.5px] uppercase tracking-[0.18em] text-zinc-200 font-extrabold truncate mt-1 block drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
+                    {brainProfile.rankTitle} · {stats.elo} ELO
                   </span>
                 </div>
 
@@ -1214,10 +1252,10 @@ export default function App() {
                       setLearnFocus({ tab: 'daily', nonce: Date.now() });
                       setView('learn');
                     }}
-                    className="h-11 px-2.5 rounded-xl bg-black/45 border border-white/25 flex items-center justify-center gap-1 text-white hover:bg-white hover:text-black shadow-[0_4px_14px_rgba(0,0,0,0.35)] active:scale-[0.96] transition-all"
+                    className="h-11 px-2.5 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center gap-1 text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <Flame className="w-[17px] h-[17px]" />
-                    <span className="text-xs font-mono-tabular font-extrabold">{dailyStreak}</span>
+                    <span className="text-xs font-mono-tabular font-black">{dailyStreak}</span>
                   </button>
                   <button
                     type="button"
@@ -1226,7 +1264,7 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       setView('stats');
                     }}
-                    className="w-11 h-11 rounded-xl bg-black/45 border border-white/25 flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_4px_14px_rgba(0,0,0,0.35)] active:scale-[0.96] transition-all"
+                    className="w-11 h-11 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <BarChart3 className="w-[18px] h-[18px]" />
                   </button>
@@ -1237,18 +1275,19 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       setView('settings');
                     }}
-                    className="w-11 h-11 rounded-xl bg-black/45 border border-white/25 flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_4px_14px_rgba(0,0,0,0.35)] active:scale-[0.96] transition-all"
+                    className="w-11 h-11 rounded-xl bg-black/55 border border-white/25 backdrop-blur-md flex items-center justify-center text-white hover:bg-white hover:text-black shadow-[0_6px_16px_rgba(0,0,0,0.45)] active:scale-[0.95] transition-transform transition-colors duration-150"
                   >
                     <Settings className="w-[18px] h-[18px]" />
                   </button>
                 </div>
               </header>
 
-              {/* Center Interactive Hexagon Progression Chart + Crisp Metric Strip */}
+              {/* Center Interactive Astrolabe Mastery Radar + Obsidian Telemetry Plaque */}
               <div className="my-auto py-2.5 flex flex-col items-center gap-2.5">
                 <HexagonRadar
                   profile={brainProfile}
                   stats={stats}
+                  archetype={chessDNA.archetype}
                   onStartAxisDrill={(axisKey, axisLabel) => {
                     triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                     setLearnFocus({
@@ -1261,35 +1300,35 @@ export default function App() {
                   }}
                 />
 
-                <div className="w-full grid grid-cols-3 divide-x divide-black/15 bg-white/92 border border-black/20 rounded-2xl py-2.5 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.26)]">
+                <div className="w-full grid grid-cols-3 divide-x divide-white/14 obsidian-glass-card rounded-2xl py-2.5">
                   <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.14em] text-zinc-600 font-bold">
+                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
                       Matches
                     </span>
-                    <span className="block text-sm font-mono-tabular font-extrabold text-black mt-0.5">
+                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
                       {stats.gamesPlayed}
                     </span>
                   </div>
                   <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.14em] text-zinc-600 font-bold">
+                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
                       Accuracy
                     </span>
-                    <span className="block text-sm font-mono-tabular font-extrabold text-black mt-0.5">
+                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
                       {stats.gamesPlayed > 0 ? `${stats.averageAccuracy}%` : '—'}
                     </span>
                   </div>
                   <div className="text-center px-2">
-                    <span className="block text-[9.5px] uppercase tracking-[0.14em] text-zinc-600 font-bold">
+                    <span className="block text-[9.5px] uppercase tracking-[0.16em] text-zinc-300 font-extrabold">
                       Puzzles
                     </span>
-                    <span className="block text-sm font-mono-tabular font-extrabold text-black mt-0.5">
+                    <span className="block text-sm font-mono-tabular font-black text-white mt-0.5">
                       {stats.puzzlesSolved}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Daily Offline Checkup & Nemesis Alert + Primary Actions */}
+              {/* Daily Offline Checkup & Nemesis Alert + Sculpted Command Deck */}
               <div className="space-y-2 shrink-0">
                 <div className={`grid gap-2 ${activeNemesis ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <button
@@ -1299,21 +1338,21 @@ export default function App() {
                       setLearnFocus({ tab: 'daily', nonce: Date.now() });
                       setView('learn');
                     }}
-                    className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-white/92 border border-black/20 hover:border-black/50 text-left shadow-[0_8px_20px_-6px_rgba(0,0,0,0.22)] transition-all"
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:border-white/40 text-left active:scale-[0.985] transition-transform transition-colors duration-150"
                   >
                     <div className="min-w-0 pr-2">
-                      <span className="text-[9.5px] uppercase tracking-[0.12em] text-zinc-600 font-bold flex items-center gap-1">
-                        <Calendar className="w-3 h-3" />
+                      <span className="text-[9.5px] uppercase tracking-[0.14em] text-zinc-300 font-extrabold flex items-center gap-1">
+                        <Calendar className="w-3 h-3 text-white" />
                         <span>Daily Checkup</span>
                       </span>
-                      <span className="block text-xs font-extrabold text-black truncate mt-0.5">
+                      <span className="block text-xs font-black text-white truncate mt-0.5">
                         {todayDailyRecord?.solved
                           ? `Graded ${todayDailyRecord.score.toFixed(2)}/10`
                           : todayDailyPuzzle.title}
                       </span>
                     </div>
-                    <span className="text-[11px] font-mono-tabular font-extrabold text-black shrink-0">
-                      {todayDailyRecord?.solved ? 'Done' : 'Solve →'}
+                    <span className="text-[11px] font-mono-tabular font-black text-white shrink-0">
+                      {todayDailyRecord?.solved ? 'Done ✓' : 'Solve →'}
                     </span>
                   </button>
 
@@ -1329,18 +1368,18 @@ export default function App() {
                           briefing: `Nemesis Rematch vs ${activeNemesis.bot.name} (${activeNemesis.consecutiveLosses} straight losses). Reclaim the board.`,
                         })
                       }
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-white/92 border border-black/25 hover:bg-black hover:text-white group text-left shadow-[0_8px_20px_-6px_rgba(0,0,0,0.22)] transition-all"
+                      className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl obsidian-glass-card hover:bg-white hover:text-black group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
                     >
                       <div className="min-w-0 pr-1">
-                        <span className="text-[9.5px] uppercase tracking-[0.12em] text-zinc-600 group-hover:text-zinc-300 font-bold flex items-center gap-1">
+                        <span className="text-[9.5px] uppercase tracking-[0.14em] text-zinc-300 group-hover:text-zinc-700 font-extrabold flex items-center gap-1">
                           <Flame className="w-3 h-3" />
                           <span>Nemesis ({activeNemesis.consecutiveLosses}L)</span>
                         </span>
-                        <span className="block text-xs font-extrabold truncate mt-0.5">
+                        <span className="block text-xs font-black truncate mt-0.5">
                           {activeNemesis.bot.name}
                         </span>
                       </div>
-                      <span className="text-[11px] font-extrabold shrink-0">Duel →</span>
+                      <span className="text-[11px] font-black shrink-0">Duel →</span>
                     </button>
                   )}
                 </div>
@@ -1351,7 +1390,7 @@ export default function App() {
                     triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                     setMatchModalOpen(true);
                   }}
-                  className="w-full h-14 rounded-2xl obsidian-cta border border-white/15 text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2.5 hover:opacity-95 active:scale-[0.99] transition-all"
+                  className="w-full h-14 rounded-2xl platinum-cta font-black text-sm tracking-wide flex items-center justify-center gap-2.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
                 >
                   <Swords className="w-4 h-4" />
                   <span>Start Match</span>
@@ -1364,10 +1403,10 @@ export default function App() {
                     setLearnFocus({ tab: 'modules', nonce: Date.now() });
                     setView('learn');
                   }}
-                  className="w-full h-12 rounded-2xl bg-white/94 text-black border-[1.5px] border-black font-extrabold text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-[0_8px_22px_-6px_rgba(0,0,0,0.28)] hover:bg-black hover:text-white active:scale-[0.99] transition-all"
+                  className="w-full h-12 rounded-2xl obsidian-cta font-black text-sm tracking-wide flex items-center justify-center gap-2.5 hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150"
                 >
                   <BookOpen className="w-4 h-4" />
-                  <span>Start Learning</span>
+                  <span>SixtyFour Academy</span>
                 </button>
               </div>
             </motion.div>
@@ -1377,24 +1416,25 @@ export default function App() {
           {view === 'play' && (
             <motion.div
               key="play"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col h-full overflow-hidden relative"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full overflow-hidden relative gpu-layer"
             >
               {/* Match Top Bar */}
-              <header className="h-[52px] px-4 bg-white/92 border-b border-black/15 flex items-center justify-between gap-3 shrink-0">
+              <header className="h-[52px] px-4 game-topbar flex items-center justify-between gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => setView('dashboard')}
-                  className="flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-black min-h-[36px] px-2 -ml-2 rounded-lg"
+                  className="flex items-center gap-1.5 text-xs font-black text-zinc-200 hover:text-white min-h-[36px] px-2 -ml-2 rounded-lg active:scale-95 transition-transform duration-150"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Dashboard</span>
                 </button>
 
-                <span className="text-xs text-black font-semibold tracking-wide truncate">
+                <span className="text-xs text-white font-black tracking-wide truncate">
                   {gameMode === 'gauntlet'
                     ? `Gauntlet ${gauntletState.stage}/${gauntletState.totalStages}`
                     : gameMode === 'koth'
@@ -1433,7 +1473,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMatchModalOpen(true)}
-                  className="px-3.5 py-1.5 rounded-xl bg-black text-white text-xs font-medium hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
+                  className="px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-black hover:bg-zinc-200 active:scale-95 transition-transform transition-colors duration-150 whitespace-nowrap shrink-0"
                 >
                   New
                 </button>
@@ -1446,7 +1486,8 @@ export default function App() {
                     initial={{ opacity: 0, y: -12 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -12 }}
-                    className="absolute top-[58px] left-4 right-4 z-30 bg-black text-white px-3.5 py-2 rounded-xl shadow-lg flex items-center justify-center gap-2 text-xs font-semibold"
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute top-[58px] left-4 right-4 z-30 bg-white text-black px-3.5 py-2 rounded-xl shadow-2xl border border-black/15 flex items-center justify-center gap-2 text-xs font-black"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>{flashBanner}</span>
@@ -1454,29 +1495,29 @@ export default function App() {
                 )}
               </AnimatePresence>
 
-              <main className="flex-1 flex flex-col justify-between px-3.5 py-2 bg-white/62 overflow-y-auto no-scrollbar">
+              <main className="flex-1 flex flex-col justify-between px-3.5 py-2 bg-black/30 overflow-y-auto no-scrollbar">
                 {/* Opponent Strip */}
-                <div className="flex items-center justify-between gap-2 py-0.5">
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl obsidian-glass-card">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
                         className={`w-2.5 h-2.5 rounded-full border ${
-                          topColor === 'w' ? 'bg-white border-black' : 'bg-black border-black'
+                          topColor === 'w' ? 'bg-white border-white' : 'bg-black border-white/60'
                         }`}
                       />
-                      <span className="text-xs font-semibold text-black truncate">
+                      <span className="text-xs font-black text-white truncate">
                         {gameMode === 'passplay' ? 'Player Two' : opponent.name}
                       </span>
-                      <span className="text-xs font-mono-tabular text-zinc-500">
+                      <span className="text-xs font-mono-tabular font-extrabold text-zinc-300">
                         {gameMode === 'passplay' ? '' : opponent.elo}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] text-zinc-700 tracking-tight">
+                      <span className="text-[11px] font-extrabold text-zinc-200 tracking-tight">
                         {topCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
                       </span>
                       {topMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-semibold text-black">
+                        <span className="text-[10px] font-mono-tabular font-black text-white">
                           +{topMatLead}
                         </span>
                       )}
@@ -1485,34 +1526,34 @@ export default function App() {
 
                   {timeControl.minutes > 0 ? (
                     <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm border transition-colors ${
+                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-black border transition-colors duration-150 ${
                         currentTurn === topColor && !gameResult
-                          ? 'bg-black text-white border-black font-semibold shadow-[0_4px_12px_rgba(0,0,0,0.22)]'
-                          : 'bg-white text-zinc-500 border-black/15'
+                          ? 'bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]'
+                          : 'bg-black/60 text-zinc-300 border-white/15'
                       }`}
                     >
                       {formatClock(topColor === 'w' ? whiteTime : blackTime)}
                     </div>
                   ) : (
-                    <span className="text-xs font-mono-tabular text-zinc-400">∞</span>
+                    <span className="text-xs font-mono-tabular font-extrabold text-zinc-300 px-2">∞</span>
                   )}
                 </div>
 
                 {/* Teaching Coach / Evaluation Strip */}
                 {(settings.teachingEnabled || gameMode === 'teaching' || gameMode === 'timemachine') && (
-                  <div className="my-0.5 space-y-1">
+                  <div className="my-0.5 px-3 py-1.5 rounded-xl bg-black/60 border border-white/14 space-y-1">
                     <div className="flex items-center gap-2">
-                      <div className="flex-1 h-2 rounded-full bg-white overflow-hidden border border-black/20">
+                      <div className="flex-1 h-2 rounded-full bg-black overflow-hidden border border-white/25">
                         <div
-                          className="h-full bg-black transition-all duration-300"
+                          className="h-full bg-white transition-[width] duration-200 ease-out"
                           style={{ width: `${whiteEvalPct}%` }}
                         />
                       </div>
-                      <span className="text-[11px] font-mono-tabular font-semibold text-black w-10 text-right">
+                      <span className="text-[11px] font-mono-tabular font-black text-white w-10 text-right">
                         {formatEvalLabel(evalCp)}
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-700 truncate px-0.5">
+                    <p className="text-[11px] font-extrabold text-zinc-200 truncate">
                       {botThinking ? `${opponent.name} is calculating...` : coachNote}
                     </p>
                   </div>
@@ -1526,12 +1567,12 @@ export default function App() {
                         type="button"
                         disabled={perkUsage.twinKnightUsed || Boolean(gameResult)}
                         onClick={() => setTwinKnightArmed((a) => !a)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-medium border shrink-0 flex items-center gap-1 transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 flex items-center gap-1 transition-colors duration-150 ${
                           perkUsage.twinKnightUsed
-                            ? 'bg-zinc-100 text-zinc-400 border-black/5'
+                            ? 'bg-black/40 text-zinc-500 border-white/10'
                             : twinKnightArmed
-                              ? 'bg-black text-white border-black'
-                              : 'bg-white text-black border-black/20'
+                              ? 'bg-white text-black border-white'
+                              : 'bg-black/70 text-white border-white/25'
                         }`}
                       >
                         <Swords className="w-3 h-3" />
@@ -1549,10 +1590,10 @@ export default function App() {
                         type="button"
                         disabled={perkUsage.rank7Used || Boolean(gameResult)}
                         onClick={handleRank7Ascension}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-medium border shrink-0 flex items-center gap-1 ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 flex items-center gap-1 transition-colors duration-150 ${
                           perkUsage.rank7Used
-                            ? 'bg-zinc-100 text-zinc-400 border-black/5'
-                            : 'bg-white text-black border-black/20 hover:bg-black hover:text-white'
+                            ? 'bg-black/40 text-zinc-500 border-white/10'
+                            : 'bg-black/70 text-white border-white/25 hover:bg-white hover:text-black'
                         }`}
                       >
                         <Crown className="w-3 h-3" />
@@ -1560,7 +1601,7 @@ export default function App() {
                       </button>
                     )}
                     {gauntletState.perks.includes('undo_shield') && (
-                      <span className="px-2.5 py-1 rounded-lg text-[10px] font-medium bg-white border border-black/15 text-zinc-700 shrink-0 flex items-center gap-1">
+                      <span className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-black/70 border border-white/20 text-zinc-200 shrink-0 flex items-center gap-1">
                         <Shield className="w-3 h-3" />
                         <span>{perkUsage.undoShieldUsed ? 'Shield Used' : 'Undo Shield Ready'}</span>
                       </span>
@@ -1587,9 +1628,7 @@ export default function App() {
                         bountySquare={bountySquare}
                         xrayData={xrayData}
                         onMove={handlePlayerMove}
-                        onSelectSquare={(sq) => {
-                          if (sq) triggerHaptic('select', settings.hapticsEnabled, settings.soundEnabled);
-                        }}
+                        onSelectSquare={handleBoardSquareSelect}
                       />
                       <button
                         type="button"
@@ -1600,7 +1639,7 @@ export default function App() {
                           updateSettings({ cameraPreset: next });
                         }}
                         aria-label="Cycle 3D camera angle"
-                        className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1.5 rounded-xl bg-white/90 border border-black/10 text-[11px] font-medium text-[#09090B] shadow-sm flex items-center gap-1"
+                        className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1.5 rounded-xl bg-black/75 border border-white/25 text-[11px] font-black text-white shadow-md flex items-center gap-1 active:scale-95 transition-transform duration-150"
                       >
                         <Camera className="w-3 h-3" />
                         <span className="capitalize">{settings.cameraPreset}</span>
@@ -1623,33 +1662,31 @@ export default function App() {
                       xrayData={xrayData}
                       kothHighlight={gameMode === 'koth'}
                       onMove={handlePlayerMove}
-                      onSelectSquare={(sq) => {
-                        if (sq) triggerHaptic('select', settings.hapticsEnabled, settings.soundEnabled);
-                      }}
+                      onSelectSquare={handleBoardSquareSelect}
                     />
                   )}
                 </div>
 
                 {/* Player Strip */}
-                <div className="flex items-center justify-between gap-2 py-0.5">
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl obsidian-glass-card">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
                         className={`w-2.5 h-2.5 rounded-full border ${
-                          bottomColor === 'w' ? 'bg-white border-black' : 'bg-black border-black'
+                          bottomColor === 'w' ? 'bg-white border-white' : 'bg-black border-white/60'
                         }`}
                       />
-                      <span className="text-xs font-semibold text-black truncate">
+                      <span className="text-xs font-black text-white truncate">
                         {gameMode === 'passplay' ? 'Player One' : 'You'}
                       </span>
-                      <span className="text-xs font-mono-tabular text-zinc-500">{stats.elo}</span>
+                      <span className="text-xs font-mono-tabular font-extrabold text-zinc-300">{stats.elo}</span>
                     </div>
                     <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] text-zinc-700 tracking-tight">
+                      <span className="text-[11px] font-extrabold text-zinc-200 tracking-tight">
                         {bottomCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
                       </span>
                       {bottomMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-semibold text-black">
+                        <span className="text-[10px] font-mono-tabular font-black text-white">
                           +{bottomMatLead}
                         </span>
                       )}
@@ -1658,20 +1695,20 @@ export default function App() {
 
                   {timeControl.minutes > 0 ? (
                     <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm border transition-colors ${
+                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-black border transition-colors duration-150 ${
                         currentTurn === bottomColor && !gameResult
-                          ? 'bg-black text-white border-black font-semibold shadow-[0_4px_12px_rgba(0,0,0,0.22)]'
-                          : 'bg-white text-zinc-500 border-black/15'
+                          ? 'bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]'
+                          : 'bg-black/60 text-zinc-300 border-white/15'
                       }`}
                     >
                       {formatClock(bottomColor === 'w' ? whiteTime : blackTime)}
                     </div>
                   ) : (
-                    <span className="text-xs font-mono-tabular text-zinc-400">∞</span>
+                    <span className="text-xs font-mono-tabular font-extrabold text-zinc-300 px-2">∞</span>
                   )}
                 </div>
 
-                {/* Compact Match Action Strip */}
+                {/* Compact Match Action Dock */}
                 <div className="grid grid-cols-5 gap-1.5 pt-1 pb-0.5">
                   <button
                     type="button"
@@ -1679,7 +1716,7 @@ export default function App() {
                     disabled={
                       Boolean(gameResult) || botThinking || chessRef.current.history().length === 0
                     }
-                    className="h-11 rounded-xl bg-white border border-black/15 text-[11px] font-bold text-black hover:bg-black hover:text-white disabled:opacity-35 flex items-center justify-center gap-1 transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                     <span>Undo</span>
@@ -1689,7 +1726,7 @@ export default function App() {
                     type="button"
                     onClick={handleHint}
                     disabled={Boolean(gameResult) || botThinking}
-                    className="h-11 rounded-xl bg-white border border-black/15 text-[11px] font-bold text-black hover:bg-black hover:text-white disabled:opacity-35 flex items-center justify-center gap-1 transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Lightbulb className="w-3.5 h-3.5" />
                     <span>Hint</span>
@@ -1701,10 +1738,10 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       updateSettings({ xrayEnabled: !settings.xrayEnabled });
                     }}
-                    className={`h-11 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.04)] ${
+                    className={`h-11 rounded-xl border text-[11px] font-black flex items-center justify-center gap-1 transition-colors ${
                       settings.xrayEnabled
-                        ? 'bg-black text-white border-black'
-                        : 'bg-white text-black border-black/15 hover:bg-black hover:text-white'
+                        ? 'bg-white text-black border-white shadow-md'
+                        : 'obsidian-glass-card text-white hover:bg-white hover:text-black'
                     }`}
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -1717,7 +1754,7 @@ export default function App() {
                       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                       updateSettings({ visualMode: settings.visualMode === '2d' ? '3d' : '2d' });
                     }}
-                    className="h-11 rounded-xl bg-white border border-black/15 text-[11px] font-bold text-black hover:bg-black hover:text-white flex items-center justify-center gap-1 transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black flex items-center justify-center gap-1 transition-colors"
                   >
                     {settings.visualMode === '2d' ? (
                       <>
@@ -1739,7 +1776,7 @@ export default function App() {
                       Boolean(gameResult) ||
                       (chessRef.current.history().length === 0 && playerMovesRef.current === 0)
                     }
-                    className="h-11 rounded-xl bg-white border border-black/15 text-[11px] font-bold text-black hover:bg-black hover:text-white disabled:opacity-35 flex items-center justify-center gap-1 transition-colors shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-black text-white hover:bg-white hover:text-black disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
                   >
                     <Flag className="w-3.5 h-3.5" />
                     <span>Resign</span>
@@ -1753,11 +1790,12 @@ export default function App() {
           {view === 'learn' && (
             <motion.div
               key="learn"
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -12 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col h-full overflow-hidden"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full overflow-hidden gpu-layer"
             >
               <LearnView
                 pieceStyle={settings.pieceStyle}
@@ -1904,11 +1942,12 @@ export default function App() {
           {view === 'stats' && (
             <motion.div
               key="stats"
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -12 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col h-full overflow-hidden"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full overflow-hidden gpu-layer"
             >
               <StatsView
                 stats={stats}
@@ -1959,11 +1998,12 @@ export default function App() {
           {view === 'settings' && (
             <motion.div
               key="settings"
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -12 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col h-full overflow-hidden"
+              initial={{ opacity: 0, y: 8, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.994, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+              className="flex flex-col h-full overflow-hidden gpu-layer"
             >
               <StylesSheet
                 settings={settings}
@@ -1978,129 +2018,182 @@ export default function App() {
               />
             </motion.div>
           )}
+          </AnimatePresence>
+
+        {/* Smooth Post-Game Analysis Overlay */}
+        <AnimatePresence>
+          {analyzingState && (
+            <motion.div
+              key="analysis-overlay"
+              initial={{ opacity: 0, y: 14, scale: 0.988 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.988, transition: { duration: 0.14, ease: [0.4, 0, 1, 1] } }}
+              transition={{ duration: 0.19, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-0 z-45 bg-[#121216]/94 flex flex-col overflow-hidden gpu-layer"
+            >
+              <AnalysisView
+                match={analyzingState.match}
+                initialPly={analyzingState.initialPly}
+                pieceStyle={settings.pieceStyle}
+                luxuryFinish={settings.luxuryFinish}
+                visualMode={settings.visualMode}
+                cameraPreset={settings.cameraPreset}
+                showCoordinates={settings.showCoordinates}
+                onBack={() => setAnalyzingState(null)}
+              />
+            </motion.div>
+          )}
         </AnimatePresence>
 
         {/* Gauntlet Perk Draft Overlay (After winning Stage 1-4) */}
-        {gameResult &&
-          view === 'play' &&
-          gameMode === 'gauntlet' &&
-          gameResult.result === 'win' &&
-          gauntletState.active &&
-          gauntletDraftOptions && (
-            <div className="absolute inset-0 z-50 bg-black/65 flex items-center justify-center p-5">
-              <div className="w-full max-w-[360px] bg-white border border-black/20 rounded-3xl p-5 space-y-4 shadow-2xl">
-                <div className="text-center">
-                  <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">
-                    Stage {gauntletState.stage}/{gauntletState.totalStages} Cleared
+        <AnimatePresence>
+          {gameResult &&
+            view === 'play' &&
+            gameMode === 'gauntlet' &&
+            gameResult.result === 'win' &&
+            gauntletState.active &&
+            gauntletDraftOptions && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="absolute inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-5"
+              >
+                <motion.div
+                  initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 12, scale: 0.96 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="w-full max-w-[360px] obsidian-glass-card rounded-3xl p-5 space-y-4"
+                >
+                  <div className="text-center">
+                    <p className="text-[10px] uppercase tracking-[0.18em] font-black text-zinc-300">
+                      Stage {gauntletState.stage}/{gauntletState.totalStages} Cleared
+                    </p>
+                    <h3 className="font-display text-2xl font-black text-white mt-1">Draft Tactical Perk</h3>
+                    <p className="text-xs font-extrabold text-zinc-300 mt-1">
+                      Select one ability to carry into Stage {gauntletState.stage + 1}.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {gauntletDraftOptions.map((perk) => (
+                      <button
+                        key={perk.id}
+                        type="button"
+                        onClick={() => handlePickGauntletPerk(perk)}
+                        className="w-full p-3.5 rounded-2xl bg-black/60 border border-white/18 hover:bg-white hover:text-black group text-left active:scale-[0.985] transition-transform transition-colors duration-150"
+                      >
+                        <span className="block text-xs font-black">{perk.name}</span>
+                        <span className="block text-[11px] font-extrabold text-zinc-300 group-hover:text-zinc-700 mt-0.5 leading-snug">
+                          {perk.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+        </AnimatePresence>
+
+        {/* End-of-Game Summary Overlay */}
+        <AnimatePresence>
+          {gameResult && view === 'play' && !gauntletDraftOptions && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="absolute inset-0 z-40 bg-black/68 backdrop-blur-[3px] flex items-center justify-center p-5"
+            >
+              <motion.div
+                initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 12, scale: 0.96 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full max-w-[340px] obsidian-glass-card rounded-3xl p-5 text-center space-y-4"
+              >
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.16em] font-black text-zinc-300">
+                    {gameMode === 'gauntlet' &&
+                    gameResult.result === 'win' &&
+                    gauntletState.stage >= gauntletState.totalStages
+                      ? 'Gauntlet Conquered'
+                      : gameMode === 'ranked'
+                        ? 'Brain-Matched Complete'
+                        : 'Match Complete'}
                   </p>
-                  <h3 className="font-display text-2xl text-black mt-1">Draft Tactical Perk</h3>
-                  <p className="text-xs text-zinc-600 mt-1">
-                    Select one ability to carry into Stage {gauntletState.stage + 1}.
-                  </p>
+                  <h3 className="font-display text-3xl font-black text-white mt-1">
+                    {gameResult.result === 'win'
+                      ? 'Victory'
+                      : gameResult.result === 'draw'
+                        ? 'Draw'
+                        : 'Defeat'}
+                  </h3>
+                  <p className="text-xs font-extrabold text-zinc-300 mt-1">{gameResult.reason}</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 py-3 border-y border-white/14">
+                  <div>
+                    <p className="text-[11px] font-extrabold text-zinc-300">Rating</p>
+                    <p className="text-base font-mono-tabular font-black text-white">
+                      {stats.elo}{' '}
+                      {gameResult.eloDelta !== 0 && (
+                        <span className="text-xs font-extrabold text-zinc-300">
+                          ({gameResult.eloDelta >= 0 ? `+${gameResult.eloDelta}` : gameResult.eloDelta})
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-extrabold text-zinc-300">Accuracy</p>
+                    <p className="text-base font-mono-tabular font-black text-white">
+                      {gameResult.record.accuracy}%
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
-                  {gauntletDraftOptions.map((perk) => (
+                  <button
+                    type="button"
+                    onClick={() => setAnalyzingState({ match: gameResult.record })}
+                    className="w-full h-11 rounded-2xl platinum-cta text-xs font-black hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
+                  >
+                    Analyze Wrong Moves & Lessons
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
-                      key={perk.id}
                       type="button"
-                      onClick={() => handlePickGauntletPerk(perk)}
-                      className="w-full p-3.5 rounded-2xl bg-[#F6F6F8] border border-black/12 hover:bg-black hover:text-white group text-left transition-all"
+                      onClick={() =>
+                        startNewMatch({
+                          mode: gameMode,
+                          opponent: gameMode === 'ranked' ? matchOpponentByElo(stats.elo) : opponent,
+                          timeControl,
+                          playerColor,
+                          initialFen: lastCustomInitialFenRef.current,
+                        })
+                      }
+                      className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white hover:bg-white hover:text-black active:scale-[0.98] transition-transform transition-colors duration-150"
                     >
-                      <span className="block text-xs font-semibold">{perk.name}</span>
-                      <span className="block text-[11px] text-zinc-600 group-hover:text-zinc-300 mt-0.5 leading-snug">
-                        {perk.description}
-                      </span>
+                      Play Again
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGameResult(null);
+                        setView('dashboard');
+                      }}
+                      className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-zinc-200 hover:text-white active:scale-[0.98] transition-transform transition-colors duration-150"
+                    >
+                      Dashboard
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
           )}
-
-        {/* End-of-Game Summary Overlay */}
-        {gameResult && view === 'play' && !gauntletDraftOptions && (
-          <div className="absolute inset-0 z-40 bg-black/55 flex items-center justify-center p-5">
-            <div className="w-full max-w-[340px] bg-white border border-black/20 rounded-3xl p-5 text-center space-y-4 shadow-2xl">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">
-                  {gameMode === 'gauntlet' &&
-                  gameResult.result === 'win' &&
-                  gauntletState.stage >= gauntletState.totalStages
-                    ? 'Gauntlet Conquered'
-                    : gameMode === 'ranked'
-                      ? 'Brain-Matched Complete'
-                      : 'Match Complete'}
-                </p>
-                <h3 className="font-display text-2xl text-black mt-1">
-                  {gameResult.result === 'win'
-                    ? 'Victory'
-                    : gameResult.result === 'draw'
-                      ? 'Draw'
-                      : 'Defeat'}
-                </h3>
-                <p className="text-xs text-zinc-600 mt-1">{gameResult.reason}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 py-3 border-y border-black/12">
-                <div>
-                  <p className="text-[11px] text-zinc-500">Rating</p>
-                  <p className="text-base font-mono-tabular font-bold text-black">
-                    {stats.elo}{' '}
-                    {gameResult.eloDelta !== 0 && (
-                      <span className="text-xs font-normal text-zinc-500">
-                        ({gameResult.eloDelta >= 0 ? `+${gameResult.eloDelta}` : gameResult.eloDelta})
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] text-zinc-500">Accuracy</p>
-                  <p className="text-base font-mono-tabular font-bold text-black">
-                    {gameResult.record.accuracy}%
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setAnalyzingState({ match: gameResult.record })}
-                  className="w-full h-11 rounded-2xl obsidian-cta text-white text-xs font-medium hover:opacity-95 transition-opacity"
-                >
-                  Analyze Wrong Moves & Lessons
-                </button>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      startNewMatch({
-                        mode: gameMode,
-                        opponent: gameMode === 'ranked' ? matchOpponentByElo(stats.elo) : opponent,
-                        timeControl,
-                        playerColor,
-                        initialFen: lastCustomInitialFenRef.current,
-                      })
-                    }
-                    className="h-10 rounded-xl bg-white border border-black/20 text-xs font-medium text-black hover:bg-black hover:text-white transition-colors"
-                  >
-                    Play Again
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGameResult(null);
-                      setView('dashboard');
-                    }}
-                    className="h-10 rounded-xl bg-[#F4F4F7] border border-black/12 text-xs font-medium text-zinc-700 hover:text-black transition-colors"
-                  >
-                    Dashboard
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        </AnimatePresence>
 
         {/* Matchmaking & Arena Mode Setup Modal */}
         <MatchmakingModal

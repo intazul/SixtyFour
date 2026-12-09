@@ -46,6 +46,7 @@ interface Board3DProps {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+const EMPTY_HIGHLIGHTS: string[] = [];
 
 function squareToWorld(sq: string): THREE.Vector3 {
   const f = FILES.indexOf(sq[0]);
@@ -81,7 +82,7 @@ interface ActiveCaptureAnim {
   duration: number;
 }
 
-export const Board3D: React.FC<Board3DProps> = ({
+const Board3DInner: React.FC<Board3DProps> = ({
   fen,
   orientation = 'w',
   pieceStyle,
@@ -91,7 +92,7 @@ export const Board3D: React.FC<Board3DProps> = ({
   autoQueen = false,
   lastMove = null,
   hint = null,
-  highlightSquares = [],
+  highlightSquares = EMPTY_HIGHLIGHTS,
   fogVisibleSquares = null,
   blindfoldStage = 'normal',
   bountySquare = null,
@@ -865,8 +866,8 @@ export const Board3D: React.FC<Board3DProps> = ({
   if (webglError) {
     return (
       <div className="w-full aspect-square rounded-xl marble-frame flex flex-col items-center justify-center p-6 text-center border border-white/10">
-        <p className="text-sm font-medium text-white mb-1">3D Viewport Unavailable</p>
-        <p className="text-xs text-zinc-400">
+        <p className="text-sm font-extrabold text-white mb-1">3D Viewport Unavailable</p>
+        <p className="text-xs font-bold text-zinc-400">
           Hardware WebGL context could not be initialized. Switch to 2D view for seamless play.
         </p>
       </div>
@@ -879,16 +880,16 @@ export const Board3D: React.FC<Board3DProps> = ({
 
       {/* Subtle status cue for 3D check */}
       {chess.inCheck() && (
-        <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 bg-white/95 border border-black/15 rounded text-[11px] font-medium tracking-wide text-[#09090B] shadow-sm">
+        <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 bg-white/95 border border-black/15 rounded text-[11px] font-extrabold tracking-wide text-[#09090B] shadow-sm">
           Check
         </div>
       )}
 
       {/* Pawn Promotion Light-Mode Modal */}
       {pendingPromotion && (
-        <div className="absolute inset-0 z-30 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-black/15 rounded-2xl p-4 shadow-2xl w-full max-w-[260px]">
-            <p className="text-xs text-zinc-600 font-medium text-center mb-3 tracking-wide">
+        <div className="absolute inset-0 z-30 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-smooth-enter">
+          <div className="bg-white border border-black/15 rounded-2xl p-4 shadow-2xl w-full max-w-[260px] animate-smooth-enter">
+            <p className="text-xs text-zinc-700 font-extrabold text-center mb-3 tracking-wide">
               Select Promotion Piece
             </p>
             <div className="grid grid-cols-4 gap-2">
@@ -902,7 +903,7 @@ export const Board3D: React.FC<Board3DProps> = ({
                     setSelectedSquare(null);
                     onSelectSquare?.(null);
                   }}
-                  className="aspect-square rounded-xl bg-[#F4F4F6] hover:bg-zinc-200 border border-black/10 p-2 flex items-center justify-center transition-colors"
+                  className="aspect-square rounded-xl bg-[#F4F4F6] hover:bg-zinc-200 border border-black/10 p-2 flex items-center justify-center transition-transform transition-colors duration-150 active:scale-95"
                 >
                   <ChessPiece2D
                     type={pType}
@@ -919,3 +920,5 @@ export const Board3D: React.FC<Board3DProps> = ({
     </div>
   );
 };
+
+export const Board3D = React.memo(Board3DInner);

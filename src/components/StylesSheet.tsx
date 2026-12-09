@@ -46,18 +46,18 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-white/68">
+    <div className="flex flex-col h-full overflow-hidden bg-black/32">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-white/95 border-b border-black/15 shrink-0">
+      <div className="flex items-center justify-between px-4 py-3 game-topbar shrink-0">
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 hover:text-black min-h-[36px] px-2 -ml-2 rounded-lg"
+          className="flex items-center gap-1.5 text-xs font-black text-zinc-200 hover:text-white min-h-[36px] px-2 -ml-2 rounded-lg"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Dashboard</span>
         </button>
-        <h2 className="font-display text-base font-extrabold text-black">Settings & Finishes</h2>
+        <h2 className="font-display text-[20px] font-black text-white">Settings</h2>
         <div className="w-16" />
       </div>
 
@@ -65,8 +65,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
         {/* Skill-Locked Luxury Finishes */}
         <div className="space-y-2.5">
           <div>
-            <h3 className="text-xs font-extrabold text-black">Skill-Locked Luxury Finishes</h3>
-            <p className="text-[11px] font-semibold text-zinc-600 mt-0.5">
+            <h3 className="text-xs font-black uppercase tracking-[0.14em] text-white">
+              Skill-Locked Luxury Finishes
+            </h3>
+            <p className="text-[11px] font-extrabold text-zinc-300 mt-0.5">
               Earned strictly offline by rating, puzzles, and Gauntlet mastery
             </p>
           </div>
@@ -81,16 +83,16 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   type="button"
                   disabled={!unlocked}
                   onClick={() => unlocked && onUpdateSettings({ luxuryFinish: fin.id })}
-                  className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                  className={`p-3 rounded-2xl border text-left active:scale-[0.98] transition-transform transition-colors duration-150 flex flex-col justify-between gap-2 ${
                     active
-                      ? 'bg-black text-white border-black shadow-md'
+                      ? 'bg-white text-black border-white shadow-lg'
                       : unlocked
-                        ? 'bg-white text-black border-black/12 hover:border-black/35'
-                        : 'bg-[#ECECF0] text-zinc-500 border-black/8 opacity-85 cursor-not-allowed'
+                        ? 'obsidian-glass-card text-white hover:border-white/45'
+                        : 'bg-black/45 text-zinc-400 border-white/10 opacity-85 cursor-not-allowed'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-semibold truncate">{fin.name}</span>
+                    <span className="text-xs font-black truncate">{fin.name}</span>
                     {active ? (
                       <Check className="w-3.5 h-3.5 shrink-0" />
                     ) : !unlocked ? (
@@ -101,23 +103,23 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   {/* Finish Swatch Preview */}
                   <div className="flex items-center gap-1.5">
                     <span
-                      className="w-5 h-5 rounded-md border border-black/20"
+                      className="w-5 h-5 rounded-md border border-black/30"
                       style={{
                         background: `linear-gradient(135deg, ${fin.whitePieceStops[0]}, ${fin.whitePieceStops[2]})`,
                       }}
                     />
                     <span
-                      className="w-5 h-5 rounded-md border border-white/25"
+                      className="w-5 h-5 rounded-md border border-white/30"
                       style={{
                         background: `linear-gradient(135deg, ${fin.blackPieceStops[0]}, ${fin.blackPieceStops[2]})`,
                       }}
                     />
-                    <span className={`text-[10px] font-mono-tabular truncate ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                    <span className={`text-[10px] font-mono-tabular font-black truncate ${active ? 'text-zinc-700' : 'text-zinc-300'}`}>
                       {unlocked ? 'Ready' : 'Locked'}
                     </span>
                   </div>
 
-                  <p className={`text-[10px] leading-snug ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                  <p className={`text-[10px] font-extrabold leading-snug ${active ? 'text-zinc-700' : 'text-zinc-300'}`}>
                     {unlocked ? fin.subtitle : `${fin.requirementLabel} (${fin.progressText(stats)})`}
                   </p>
                 </button>
@@ -129,8 +131,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
         {/* Piece Style Selector */}
         <div className="space-y-2.5">
           <div>
-            <h3 className="text-xs font-semibold text-black">Metallic Piece Styles</h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+            <h3 className="text-xs font-black uppercase tracking-[0.14em] text-white">
+              Metallic Piece Styles
+            </h3>
+            <p className="text-[11px] font-extrabold text-zinc-300 mt-0.5">
               Applies across both 2D and 3D marble boards
             </p>
           </div>
@@ -143,24 +147,24 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   key={style.id}
                   type="button"
                   onClick={() => onUpdateSettings({ pieceStyle: style.id })}
-                  className={`w-full p-3.5 rounded-2xl border text-left transition-all ${
+                  className={`w-full p-3.5 rounded-2xl border text-left active:scale-[0.985] transition-transform transition-colors duration-150 obsidian-glass-card ${
                     active
-                      ? 'bg-white border-black ring-[1.5px] ring-black shadow-md'
-                      : 'bg-white border-black/12 hover:border-black/35'
+                      ? 'border-white ring-[1.5px] ring-white'
+                      : 'border-white/16 hover:border-white/40'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2.5">
                     <div>
-                      <p className="text-xs font-semibold text-black">{style.name}</p>
-                      <p className="text-[11px] text-zinc-500">{style.subtitle}</p>
+                      <p className="text-xs font-black text-white">{style.name}</p>
+                      <p className="text-[11px] font-extrabold text-zinc-300">{style.subtitle}</p>
                     </div>
-                    <span className="text-[11px] font-mono-tabular font-medium text-black">
-                      {active ? 'Active' : 'Select'}
+                    <span className={`text-[11px] font-mono-tabular font-black ${active ? 'text-white' : 'text-zinc-300'}`}>
+                      {active ? 'Active ✓' : 'Select'}
                     </span>
                   </div>
 
                   {/* Live Mini Board Preview Strip */}
-                  <div className="grid grid-cols-6 gap-1 p-1.5 rounded-xl bg-[#EFEFF2] border border-black/8">
+                  <div className="grid grid-cols-6 gap-1 p-1.5 rounded-xl bg-black/65 border border-white/14">
                     {(['k', 'q', 'r', 'b', 'n', 'p'] as const).map((p, idx) => (
                       <div
                         key={p}
@@ -185,7 +189,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
 
         {/* Default Visual Dimension & 3D Camera */}
         <div className="space-y-2.5">
-          <p className="text-xs font-semibold text-black">Board Presentation</p>
+          <p className="text-xs font-black uppercase tracking-[0.14em] text-white">Board Presentation</p>
           <div className="grid grid-cols-2 gap-2">
             {(
               [
@@ -197,10 +201,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                 key={vm.id}
                 type="button"
                 onClick={() => onUpdateSettings({ visualMode: vm.id })}
-                className={`h-10 rounded-xl border text-xs font-medium transition-colors ${
+                className={`h-10 rounded-xl border text-xs font-black active:scale-[0.98] transition-transform transition-colors duration-150 ${
                   settings.visualMode === vm.id
-                    ? 'bg-black text-white border-black'
-                    : 'bg-white text-black border-black/12 hover:border-black/35'
+                    ? 'bg-white text-black border-white'
+                    : 'obsidian-glass-card text-white hover:border-white/45'
                 }`}
               >
                 {vm.label}
@@ -220,10 +224,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                 key={cam.id}
                 type="button"
                 onClick={() => onUpdateSettings({ cameraPreset: cam.id })}
-                className={`h-10 rounded-xl border text-xs font-medium transition-colors ${
+                className={`h-10 rounded-xl border text-xs font-black active:scale-[0.98] transition-transform transition-colors duration-150 ${
                   settings.cameraPreset === cam.id
-                    ? 'bg-black text-white border-black'
-                    : 'bg-white text-black border-black/12 hover:border-black/35'
+                    ? 'bg-white text-black border-white'
+                    : 'obsidian-glass-card text-white hover:border-white/45'
                 }`}
               >
                 {cam.label}
@@ -233,7 +237,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
         </div>
 
         {/* Tactile & Teaching Preferences */}
-        <div className="luxury-card rounded-2xl divide-y divide-black/6">
+        <div className="luxury-card rounded-2xl divide-y divide-white/12">
           {(
             [
               {
@@ -267,21 +271,21 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
             return (
               <div key={item.key} className="flex items-center justify-between p-3.5 gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-black">{item.title}</p>
-                  <p className="text-[11px] text-zinc-500">{item.desc}</p>
+                  <p className="text-xs font-black text-white">{item.title}</p>
+                  <p className="text-[11px] font-extrabold text-zinc-300">{item.desc}</p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={on}
                   onClick={() => onUpdateSettings({ [item.key]: !on })}
-                  className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
-                    on ? 'bg-black' : 'bg-zinc-300'
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors duration-150 shrink-0 border ${
+                    on ? 'bg-white border-white' : 'bg-black/60 border-white/25'
                   }`}
                 >
                   <div
-                    className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                      on ? 'translate-x-5' : 'translate-x-0'
+                    className={`w-5 h-5 rounded-full shadow-sm transition-transform duration-150 ${
+                      on ? 'bg-black translate-x-5' : 'bg-zinc-300 translate-x-0'
                     }`}
                   />
                 </button>
@@ -293,10 +297,10 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
         {/* Offline Privacy Guarantee & Data Reset */}
         <div className="luxury-card rounded-2xl p-4 space-y-3">
           <div className="flex items-start gap-2.5">
-            <Lock className="w-4 h-4 text-black shrink-0 mt-0.5" />
+            <Lock className="w-4 h-4 text-white shrink-0 mt-0.5" />
             <div>
-              <p className="text-xs font-semibold text-black">100% Offline & Private</p>
-              <p className="text-[11px] text-zinc-500 leading-relaxed mt-0.5">
+              <p className="text-xs font-black text-white">100% Offline & Private</p>
+              <p className="text-[11px] font-extrabold text-zinc-300 leading-relaxed mt-0.5">
                 All engine calculations, brain-score pairings, brilliancy archives, and mistake records stay locally on your device.
               </p>
             </div>
@@ -306,7 +310,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="w-full h-10 rounded-xl border border-black/15 text-xs font-medium text-zinc-600 hover:text-black hover:border-black/35 transition-colors"
+              className="w-full h-10 rounded-xl border border-white/20 text-xs font-black text-zinc-200 hover:text-white hover:border-white/45 active:scale-[0.985] transition-transform transition-colors duration-150"
             >
               Reset Local ELO & Match History
             </button>
@@ -315,7 +319,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="h-10 rounded-xl bg-[#F2F2F5] text-xs text-black"
+                className="h-10 rounded-xl bg-black/60 border border-white/20 text-xs font-black text-white active:scale-95 transition-transform duration-150"
               >
                 Cancel
               </button>
@@ -325,7 +329,7 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
                   onResetAllData();
                   setConfirmReset(false);
                 }}
-                className="h-10 rounded-xl bg-black text-white text-xs font-medium"
+                className="h-10 rounded-xl bg-white text-black text-xs font-black active:scale-95 transition-transform duration-150"
               >
                 Confirm Reset
               </button>

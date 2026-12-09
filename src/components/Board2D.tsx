@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BlindfoldStage,
   HintInfo,
@@ -36,6 +36,7 @@ interface Board2DProps {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+const EMPTY_HIGHLIGHTS: string[] = [];
 
 function sqToCoords(sq: string, orientation: PieceColor): { x: number; y: number } {
   const fileIdx = FILES.indexOf(sq[0]);
@@ -45,7 +46,15 @@ function sqToCoords(sq: string, orientation: PieceColor): { x: number; y: number
   return { x: col * 12.5 + 6.25, y: row * 12.5 + 6.25 };
 }
 
-export const Board2D: React.FC<Board2DProps> = ({
+interface ActiveDrag {
+  from: string;
+  piece: { type: PieceType; color: PieceColor };
+  squareSize: number;
+  initialX: number;
+  initialY: number;
+}
+
+const Board2DInner: React.FC<Board2DProps> = ({
   fen,
   orientation = 'w',
   pieceStyle,
@@ -55,7 +64,7 @@ export const Board2D: React.FC<Board2DProps> = ({
   autoQueen = false,
   lastMove = null,
   hint = null,
-  highlightSquares = [],
+  highlightSquares = EMPTY_HIGHLIGHTS,
   fogVisibleSquares = null,
   blindfoldStage = 'normal',
   bountySquare = null,
@@ -66,7 +75,27 @@ export const Board2D: React.FC<Board2DProps> = ({
   onSelectSquare,
 }) => {
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; color: PieceColor } | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: string;
+    to: string;
+    color: PieceColor;
+  } | null>(null);
+  const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
+  const [hoverSquare, setHoverSquare] = useState<string | null>(null);
+
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const dragLayerRef = useRef<HTMLDivElement | null>(null);
+  const dragSessionRef = useRef<{
+    from: string;
+    piece: { type: PieceType; color: PieceColor };
+    wasAlreadySelected: boolean;
+    startX: number;
+    startY: number;
+    rect: DOMRect;
+    isDragging: boolean;
+    pointerId: number;
+  } | null>(null);
+  const skipGlideToRef = useRef<string | null>(null);
 
   const chess = useMemo(() => new Chess(fen), [fen]);
   const board = useMemo(() => chess.board(), [chess]);
@@ -75,19 +104,82 @@ export const Board2D: React.FC<Board2DProps> = ({
   const finishSpec = useMemo(() => getFinishSpec(luxuryFinish), [luxuryFinish]);
 
   const legalTargets = useMemo(() => {
-    if (!selectedSquare) return new Map<string, boolean>();
+    if (!selectedSquare) return new Map<string, { isCapture: boolean; needsPromo: boolean }>();
     const moves = chess.moves({ square: selectedSquare as Square, verbose: true });
-    const map = new Map<string, boolean>();
+    const map = new Map<string, { isCapture: boolean; needsPromo: boolean }>();
     for (const m of moves) {
-      map.set(m.to, Boolean(m.captured));
+      const existing = map.get(m.to);
+      map.set(m.to, {
+        isCapture: Boolean(m.captured) || Boolean(existing?.isCapture),
+        needsPromo: Boolean(m.promotion) || Boolean(existing?.needsPromo),
+      });
     }
     return map;
   }, [chess, selectedSquare]);
 
+  // Clear selection smoothly if turn or position resets externally
+  useEffect(() => {
+    setSelectedSquare(null);
+    setActiveDrag(null);
+    setHoverSquare(null);
+    dragSessionRef.current = null;
+  }, [fen]);
+
   const orderedRows = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
   const orderedCols = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
 
-  const handleSquareClick = (sqName: string, pieceColor?: PieceColor) => {
+  const getSquareFromPoint = useCallback(
+    (clientX: number, clientY: number, rect: DOMRect): string | null => {
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const col = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+      const row = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+      const fileIdx = orientation === 'w' ? col : 7 - col;
+      const rankIdx = orientation === 'w' ? row : 7 - row;
+      return `${FILES[fileIdx]}${RANKS[rankIdx]}`;
+    },
+    [orientation]
+  );
+
+  const attemptMove = useCallback(
+    (fromSq: string, toSq: string, viaDrag: boolean) => {
+      const targetInfo = legalTargets.get(toSq);
+      if (!targetInfo) return false;
+
+      if (targetInfo.needsPromo && !autoQueen) {
+        setPendingPromotion({ from: fromSq, to: toSq, color: turn });
+        return true;
+      }
+
+      if (viaDrag) {
+        skipGlideToRef.current = `${fromSq}-${toSq}`;
+      } else {
+        skipGlideToRef.current = null;
+      }
+
+      const moved = onMove(fromSq, toSq, targetInfo.needsPromo ? 'q' : undefined);
+      if (moved) {
+        setSelectedSquare(null);
+        onSelectSquare?.(null);
+      }
+      return moved;
+    },
+    [autoQueen, legalTargets, onMove, onSelectSquare, turn]
+  );
+
+  const handleSquarePointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    sqName: string,
+    piece: { type: PieceType; color: PieceColor } | null
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
     if (allowEmptySquareTap) {
       setSelectedSquare(sqName);
       onSelectSquare?.(sqName);
@@ -95,23 +187,113 @@ export const Board2D: React.FC<Board2DProps> = ({
     }
     if (!interactive || pendingPromotion) return;
 
+    // Instant tap-to-move if a piece is already selected and user taps a legal destination
     if (selectedSquare && legalTargets.has(sqName)) {
-      const moves = chess.moves({ square: selectedSquare as Square, verbose: true });
-      const needsPromo = moves.some((m) => m.to === sqName && m.promotion);
-
-      if (needsPromo && !autoQueen) {
-        setPendingPromotion({ from: selectedSquare, to: sqName, color: turn });
-        return;
-      }
-
-      const moved = onMove(selectedSquare, sqName, needsPromo ? 'q' : undefined);
-      if (moved) {
-        setSelectedSquare(null);
-        onSelectSquare?.(null);
-        return;
-      }
+      attemptMove(selectedSquare, sqName, false);
+      return;
     }
 
+    if (piece && piece.color === turn) {
+      const rect = gridRef.current?.getBoundingClientRect();
+      const wasSelected = selectedSquare === sqName;
+      if (!wasSelected) {
+        setSelectedSquare(sqName);
+        onSelectSquare?.(sqName);
+      }
+      if (rect) {
+        dragSessionRef.current = {
+          from: sqName,
+          piece,
+          wasAlreadySelected: wasSelected,
+          startX: e.clientX,
+          startY: e.clientY,
+          rect,
+          isDragging: false,
+          pointerId: e.pointerId,
+        };
+      }
+      return;
+    }
+
+    setSelectedSquare(null);
+    onSelectSquare?.(null);
+  };
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+
+      const dx = e.clientX - session.startX;
+      const dy = e.clientY - session.startY;
+      if (!session.isDragging && dx * dx + dy * dy > 36) {
+        session.isDragging = true;
+        setActiveDrag({
+          from: session.from,
+          piece: session.piece,
+          squareSize: session.rect.width / 8,
+          initialX: e.clientX - session.rect.left,
+          initialY: e.clientY - session.rect.top,
+        });
+      }
+
+      if (session.isDragging) {
+        if (dragLayerRef.current) {
+          const localX = e.clientX - session.rect.left;
+          const localY = e.clientY - session.rect.top;
+          dragLayerRef.current.style.transform = `translate3d(${localX}px, ${localY}px, 0)`;
+        }
+        const over = getSquareFromPoint(e.clientX, e.clientY, session.rect);
+        setHoverSquare((prev) => (prev === over ? prev : over));
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      dragSessionRef.current = null;
+
+      if (session.isDragging) {
+        const dropSq = getSquareFromPoint(e.clientX, e.clientY, session.rect);
+        setActiveDrag(null);
+        setHoverSquare(null);
+        if (dropSq && dropSq !== session.from && legalTargets.has(dropSq)) {
+          attemptMove(session.from, dropSq, true);
+        }
+      } else if (session.wasAlreadySelected) {
+        // Second tap on same piece toggles selection off cleanly
+        setSelectedSquare(null);
+        onSelectSquare?.(null);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [attemptMove, getSquareFromPoint, legalTargets, onSelectSquare]);
+
+  const handleSquareKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    sqName: string,
+    pieceColor?: PieceColor
+  ) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (allowEmptySquareTap) {
+      setSelectedSquare(sqName);
+      onSelectSquare?.(sqName);
+      return;
+    }
+    if (!interactive || pendingPromotion) return;
+    if (selectedSquare && legalTargets.has(sqName)) {
+      attemptMove(selectedSquare, sqName, false);
+      return;
+    }
     if (pieceColor === turn) {
       const next = selectedSquare === sqName ? null : sqName;
       setSelectedSquare(next);
@@ -124,6 +306,9 @@ export const Board2D: React.FC<Board2DProps> = ({
 
   const moveDelta = useMemo(() => {
     if (!lastMove) return null;
+    if (skipGlideToRef.current === `${lastMove.from}-${lastMove.to}`) {
+      return null;
+    }
     const fromF = FILES.indexOf(lastMove.from[0]);
     const fromR = RANKS.indexOf(lastMove.from[1]);
     const toF = FILES.indexOf(lastMove.to[0]);
@@ -158,20 +343,23 @@ export const Board2D: React.FC<Board2DProps> = ({
   );
 
   return (
-    <div className="relative w-full aspect-square p-[7px] rounded-2xl marble-frame border border-white/20 select-none">
+    <div className="relative w-full aspect-square p-[7px] rounded-2xl marble-frame border border-white/20 select-none touch-none">
       {/* Inner Metallic Inlay Rim */}
       <div className="relative w-full h-full rounded-[10px] overflow-hidden ring-1 ring-white/35 shadow-[inset_0_0_12px_rgba(0,0,0,0.4)]">
-        <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+        <div ref={gridRef} className="grid grid-cols-8 grid-rows-8 w-full h-full">
           {orderedRows.map((r, visualRowIdx) =>
             orderedCols.map((c, visualColIdx) => {
               const sqName = `${FILES[c]}${RANKS[r]}`;
               const isLight = (r + c) % 2 === 0;
               const piece = board[r][c];
+              const isBeingDragged = activeDrag?.from === sqName;
               const isSelected = selectedSquare === sqName;
               const isLastFrom = lastMove?.from === sqName;
               const isLastTo = lastMove?.to === sqName;
-              const isLegal = legalTargets.has(sqName);
-              const isCaptureTarget = legalTargets.get(sqName) === true;
+              const legalInfo = legalTargets.get(sqName);
+              const isLegal = Boolean(legalInfo);
+              const isCaptureTarget = Boolean(legalInfo?.isCapture);
+              const isDragHover = Boolean(activeDrag && hoverSquare === sqName && isLegal);
               const isHintSquare = hint?.from === sqName || hint?.to === sqName;
               const isCustomHighlight = highlightSquares.includes(sqName);
               const isFogged = Boolean(fogVisibleSquares && !fogVisibleSquares.has(sqName));
@@ -191,10 +379,17 @@ export const Board2D: React.FC<Board2DProps> = ({
                 <button
                   key={sqName}
                   type="button"
-                  onClick={() => handleSquareClick(sqName, piece?.color)}
+                  onPointerDown={(e) =>
+                    handleSquarePointerDown(
+                      e,
+                      sqName,
+                      piece ? { type: piece.type, color: piece.color } : null
+                    )
+                  }
+                  onKeyDown={(e) => handleSquareKeyDown(e, sqName, piece?.color)}
                   aria-label={`Square ${sqName}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}`}
                   style={isLight ? lightSquareStyle : darkSquareStyle}
-                  className="relative w-full h-full flex items-center justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 transition-colors duration-150"
+                  className="relative w-full h-full flex items-center justify-center touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
                 >
                   {/* Last Move Contrasting Monochrome Wash */}
                   {(isLastFrom || isLastTo) && (
@@ -205,8 +400,8 @@ export const Board2D: React.FC<Board2DProps> = ({
                     />
                   )}
 
-                  {/* Selected Square Rim */}
-                  {isSelected && (
+                  {/* Selected Square or Active Drag Hover Rim */}
+                  {(isSelected || isDragHover) && (
                     <div
                       className={`absolute inset-0 pointer-events-none ring-2 ring-inset ${
                         isLight ? 'bg-black/[0.14] ring-black/85' : 'bg-white/[0.20] ring-white/90'
@@ -269,8 +464,8 @@ export const Board2D: React.FC<Board2DProps> = ({
                         key={`cap-${lastMove.from}-${lastMove.to}-${fen}`}
                         initial={{ scale: 0.9, opacity: 0.85, rotate: 0 }}
                         animate={{ scale: 0.2, opacity: 0, rotate: 24 }}
-                        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-[10%] pointer-events-none"
+                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-[10%] pointer-events-none gpu-layer"
                       >
                         <ChessPiece2D
                           type={lastMove.captured}
@@ -332,22 +527,23 @@ export const Board2D: React.FC<Board2DProps> = ({
                     />
                   )}
 
-                  {/* Active Piece with Smooth Glide Arrival & Blindfold Support */}
+                  {/* Active Piece with Persistent Key & Smooth Glide Arrival */}
                   {piece && !isFogged && blindfoldStage !== 'hidden' && (
                     <motion.div
-                      key={
-                        isLastTo && moveDelta
-                          ? `moved-${lastMove?.from}-${lastMove?.to}-${fen}`
-                          : `${sqName}-${piece.color}${piece.type}`
-                      }
+                      key={`${sqName}-${piece.color}${piece.type}`}
                       initial={
                         isLastTo && moveDelta
-                          ? { x: `${moveDelta.dx}%`, y: `${moveDelta.dy}%`, scale: 1.06 }
+                          ? { x: `${moveDelta.dx}%`, y: `${moveDelta.dy}%`, scale: 1.07 }
                           : false
                       }
-                      animate={{ x: '0%', y: '0%', scale: isSelected ? 1.08 : 1 }}
-                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      className="relative z-10 w-[84%] h-[84%] pointer-events-none"
+                      animate={{
+                        x: '0%',
+                        y: '0%',
+                        scale: isSelected ? 1.08 : 1,
+                        opacity: isBeingDragged ? 0.22 : 1,
+                      }}
+                      transition={{ type: 'spring', stiffness: 600, damping: 36, mass: 0.5 }}
+                      className="relative z-10 w-[84%] h-[84%] pointer-events-none gpu-layer"
                     >
                       <ChessPiece2D
                         type={piece.type}
@@ -395,7 +591,30 @@ export const Board2D: React.FC<Board2DProps> = ({
           )}
         </div>
 
-        {/* Computer Hint / Analysis Vector Arrow (dual-stroke for visibility over both light & dark squares) */}
+        {/* Floating GPU-Translated Dragged Piece */}
+        {activeDrag && (
+          <div
+            ref={dragLayerRef}
+            style={{
+              width: `${activeDrag.squareSize * 0.96}px`,
+              height: `${activeDrag.squareSize * 0.96}px`,
+              marginLeft: `${-activeDrag.squareSize * 0.48}px`,
+              marginTop: `${-activeDrag.squareSize * 0.56}px`,
+              transform: `translate3d(${activeDrag.initialX}px, ${activeDrag.initialY}px, 0)`,
+            }}
+            className="absolute top-0 left-0 z-40 pointer-events-none gpu-layer drop-shadow-[0_12px_18px_rgba(0,0,0,0.65)] scale-110"
+          >
+            <ChessPiece2D
+              type={activeDrag.piece.type}
+              color={activeDrag.piece.color}
+              styleId={pieceStyle}
+              luxuryFinish={luxuryFinish}
+              blindfoldDots={blindfoldStage === 'dots'}
+            />
+          </div>
+        )}
+
+        {/* Computer Hint / Analysis Vector Arrow */}
         {hintCoords && (
           <svg
             viewBox="0 0 100 100"
@@ -437,39 +656,55 @@ export const Board2D: React.FC<Board2DProps> = ({
           </svg>
         )}
 
-        {/* Pawn Promotion Light-Mode Modal */}
-        {pendingPromotion && (
-          <div className="absolute inset-0 z-40 bg-black/50 flex items-center justify-center p-4">
-            <div className="bg-white border border-black/15 rounded-2xl p-4 shadow-2xl w-full max-w-[260px]">
-              <p className="text-xs text-zinc-600 font-medium text-center mb-3 tracking-wide">
-                Select Promotion Piece
-              </p>
-              <div className="grid grid-cols-4 gap-2">
-                {(['q', 'r', 'b', 'n'] as PieceType[]).map((pType) => (
-                  <button
-                    key={pType}
-                    type="button"
-                    onClick={() => {
-                      onMove(pendingPromotion.from, pendingPromotion.to, pType);
-                      setPendingPromotion(null);
-                      setSelectedSquare(null);
-                      onSelectSquare?.(null);
-                    }}
-                    className="aspect-square rounded-xl bg-[#F4F4F6] hover:bg-zinc-200 border border-black/10 p-2 flex items-center justify-center transition-colors"
-                  >
-                    <ChessPiece2D
-                      type={pType}
-                      color={pendingPromotion.color}
-                      styleId={pieceStyle}
-                      luxuryFinish={luxuryFinish}
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Smooth Promotion Selector Overlay */}
+        <AnimatePresence>
+          {pendingPromotion && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              className="absolute inset-0 z-40 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 6 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-white border border-black/15 rounded-2xl p-4 shadow-2xl w-full max-w-[260px]"
+              >
+                <p className="text-xs text-zinc-700 font-extrabold text-center mb-3 tracking-wide">
+                  Select Promotion Piece
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['q', 'r', 'b', 'n'] as PieceType[]).map((pType) => (
+                    <button
+                      key={pType}
+                      type="button"
+                      onClick={() => {
+                        onMove(pendingPromotion.from, pendingPromotion.to, pType);
+                        setPendingPromotion(null);
+                        setSelectedSquare(null);
+                        onSelectSquare?.(null);
+                      }}
+                      className="aspect-square rounded-xl bg-[#F4F4F6] hover:bg-zinc-200 border border-black/10 p-2 flex items-center justify-center transition-transform transition-colors duration-150 active:scale-95"
+                    >
+                      <ChessPiece2D
+                        type={pType}
+                        color={pendingPromotion.color}
+                        styleId={pieceStyle}
+                        luxuryFinish={luxuryFinish}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );
 };
+
+export const Board2D = React.memo(Board2DInner);

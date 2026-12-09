@@ -309,7 +309,7 @@ export function chooseBotMove(
 
   // 2. Score all moves to allow controlled ELO inaccuracy & variant awareness
   const colorSign = chess.turn() === 'w' ? 1 : -1;
-  const deadlineMs = Date.now() + (bot.depth >= 4 ? 750 : 450);
+  const deadlineMs = Date.now() + (bot.depth >= 4 ? 420 : 240);
   legalMoves.sort((a, b) => scoreMoveOrdering(b) - scoreMoveOrdering(a));
 
   const scored: { move: Move; score: number }[] = [];
@@ -435,7 +435,7 @@ export function analyzeFullGame(pgn: string, playerColor: PieceColor): {
     const fenBefore = sim.fen();
     const isBook = i < 6 && Boolean(OPENING_BOOK[getBookKey(fenBefore)]?.includes(played.san));
 
-    const best = findBestMove(fenBefore, 2, 160);
+    const best = findBestMove(fenBefore, 2, 75);
     sim.move(played.san);
     const fenAfter = sim.fen();
     const evalAfter = evaluateBoard(sim);

@@ -3,9 +3,9 @@
 
 @layer base {
   :root {
-    --font-display: "Didot", "Bodoni MT", "Cormorant Garamond", "Playfair Display", Georgia, serif;
-    --font-sans: "SF Pro Display", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font-display: "Cinzel", Georgia, serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   html, body, #root {
@@ -13,32 +13,48 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #E6E6EA;
-    color: #000000;
+    background-color: #0B0B0F;
+    color: #FFFFFF;
     font-family: var(--font-sans);
-    font-weight: 500;
+    font-weight: 800;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 
-  h1, h2, h3, h4, strong, b {
-    font-weight: 800;
+  /* Universal Heavy Bold Rule: every single letter and glyph across HTML & SVG renders bold */
+  *, *::before, *::after {
+    font-weight: 800 !important;
+  }
+
+  h1, h2, h3, h4, strong, b, .font-black, .font-display {
+    font-weight: 900 !important;
     letter-spacing: -0.015em;
+  }
+
+  svg text, svg tspan {
+    font-weight: 800 !important;
+  }
+
+  button, [role="button"], a, input, select {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    font-family: inherit;
+    font-weight: 800 !important;
   }
 }
 
 .font-display {
   font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-weight: 900 !important;
+  letter-spacing: 0.02em;
 }
 
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 800 !important;
 }
 
 .tabular-nums {
@@ -49,10 +65,10 @@
 .marble-dark-square {
   background-color: #050507;
   background-image:
-    radial-gradient(ellipse at 24% 20%, rgba(255, 255, 255, 0.11) 0%, transparent 56%),
-    linear-gradient(127deg, transparent 31%, rgba(255, 255, 255, 0.10) 34%, rgba(255, 255, 255, 0.025) 36%, transparent 39%),
+    radial-gradient(ellipse at 24% 20%, rgba(255, 255, 255, 0.12) 0%, transparent 56%),
+    linear-gradient(127deg, transparent 31%, rgba(255, 255, 255, 0.11) 34%, rgba(255, 255, 255, 0.025) 36%, transparent 39%),
     linear-gradient(218deg, transparent 58%, rgba(255, 255, 255, 0.06) 61%, transparent 64%),
-    linear-gradient(180deg, #0E0E13 0%, #020203 100%);
+    linear-gradient(180deg, #101016 0%, #020203 100%);
 }
 
 .marble-light-square {
@@ -65,27 +81,62 @@
 }
 
 .marble-frame {
-  background: linear-gradient(145deg, #222229 0%, #040406 48%, #16161C 100%);
+  background: linear-gradient(145deg, #272730 0%, #040406 48%, #18181F 100%);
   box-shadow:
-    0 26px 56px -12px rgba(0, 0, 0, 0.50),
-    0 8px 18px -4px rgba(0, 0, 0, 0.25),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1.5px 0 rgba(0, 0, 0, 0.9);
+    0 28px 60px -12px rgba(0, 0, 0, 0.78),
+    0 8px 20px -4px rgba(0, 0, 0, 0.45),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.92);
+}
+
+/* Grandmaster Obsidian Smoked-Glass Surfaces (GPU-optimized blur + paint containment) */
+.obsidian-glass-card {
+  background: linear-gradient(180deg, rgba(16, 16, 22, 0.86) 0%, rgba(9, 9, 13, 0.90) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 20px 44px -12px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
 }
 
 .luxury-card {
-  background: rgba(255, 255, 255, 0.93);
-  border: 1px solid rgba(0, 0, 0, 0.16);
+  background: linear-gradient(180deg, rgba(17, 17, 23, 0.88) 0%, rgba(10, 10, 14, 0.92) 100%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow:
-    0 10px 26px -6px rgba(0, 0, 0, 0.20),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 14px 32px -10px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  contain: layout style;
+}
+
+.game-topbar {
+  background: linear-gradient(180deg, rgba(6, 6, 9, 0.84) 0%, rgba(6, 6, 9, 0.48) 72%, rgba(6, 6, 9, 0.08) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.platinum-cta {
+  background: linear-gradient(180deg, #FFFFFF 0%, #E5E5ED 100%);
+  color: #050507;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 16px 34px -8px rgba(0, 0, 0, 0.72),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.14);
 }
 
 .obsidian-cta {
-  background: linear-gradient(180deg, #1E1E24 0%, #000000 100%);
+  background: linear-gradient(180deg, #272731 0%, #09090D 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow:
-    0 14px 30px -8px rgba(0, 0, 0, 0.44),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    0 14px 30px -8px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -94,11 +145,19 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+}
+
+.gpu-layer {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 @keyframes captureBurst {
   0% {
-    transform: scale(0.4);
+    transform: scale(0.42);
     opacity: 0.95;
   }
   100% {
@@ -107,8 +166,25 @@
   }
 }
 
+@keyframes smoothFadeSlide {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .animate-capture-burst {
-  animation: captureBurst 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: captureBurst 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-smooth-enter {
+  animation: smoothFadeSlide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -108,7 +108,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
       });
     };
 
-    // 1. Biggest Evaluation Swing
     let swingMove: AnalyzedMove | null = null;
     let maxSwing = -1;
     for (let i = 0; i < analysisData.length; i++) {
@@ -123,7 +122,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
       pushMoment(swingMove, 'Turning Point', 'Biggest Eval Swing');
     }
 
-    // 2. Critical Player Miss
     const criticalMiss = analysisData.find(
       (m) => m.color === match.playerColor && (m.quality === 'Blunder' || m.quality === 'Mistake')
     );
@@ -131,7 +129,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
       pushMoment(criticalMiss, criticalMiss.quality, `Better was ${criticalMiss.bestMoveSan}`);
     }
 
-    // 3. Opening Pivot (around ply 6-10)
     const pivot =
       analysisData.find((m) => m.ply >= 6 && m.ply <= 10 && !usedPlys.has(m.ply)) ??
       analysisData[Math.min(4, analysisData.length - 1)];
@@ -139,7 +136,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
       pushMoment(pivot, 'Opening Pivot', 'Early Battle Structure');
     }
 
-    // 4. Final Blow
     const last = analysisData[analysisData.length - 1];
     if (last) {
       pushMoment(last, 'Final Position', match.resultReason);
@@ -149,24 +145,24 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
   }, [analysisData, match.playerColor, match.resultReason]);
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-white/68">
+    <div className="flex flex-col h-full overflow-hidden bg-black/32">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-white/95 border-b border-black/15 shrink-0">
+      <div className="flex items-center justify-between px-4 py-3 game-topbar shrink-0">
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 hover:text-black min-h-[36px] px-2 -ml-2 rounded-lg"
+          className="flex items-center gap-1.5 text-xs font-black text-zinc-200 hover:text-white min-h-[36px] px-2 -ml-2 rounded-lg"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back</span>
         </button>
         <div className="text-center">
-          <h2 className="font-display text-base font-extrabold text-black">Post-Game Analysis</h2>
-          <p className="text-[11px] font-bold text-zinc-600">
+          <h2 className="font-display text-base font-black text-white">Post-Game Analysis</h2>
+          <p className="text-[11px] font-extrabold text-zinc-300">
             vs {match.opponentName} · {match.accuracy}% Accuracy
           </p>
         </div>
-        <div className="text-right font-mono-tabular text-xs font-extrabold text-black min-w-[44px]">
+        <div className="text-right font-mono-tabular text-xs font-black text-white min-w-[44px]">
           {formatEvalLabel(currentEval)}
         </div>
       </div>
@@ -208,7 +204,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
             onClick={() => setPlyIndex(0)}
             disabled={plyIndex === 0}
             aria-label="First move"
-            className="h-10 rounded-xl bg-white border border-black/8 flex items-center justify-center text-[#09090B] disabled:opacity-30 hover:bg-zinc-100"
+            className="h-10 rounded-xl obsidian-glass-card flex items-center justify-center text-white disabled:opacity-30 hover:bg-white hover:text-black transition-colors"
           >
             <ChevronsLeft className="w-4 h-4" />
           </button>
@@ -217,7 +213,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
             onClick={() => setPlyIndex((p) => Math.max(0, p - 1))}
             disabled={plyIndex === 0}
             aria-label="Previous move"
-            className="h-10 rounded-xl bg-white border border-black/8 flex items-center justify-center text-[#09090B] disabled:opacity-30 hover:bg-zinc-100"
+            className="h-10 rounded-xl obsidian-glass-card flex items-center justify-center text-white disabled:opacity-30 hover:bg-white hover:text-black transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -226,7 +222,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
             onClick={() => setPlyIndex((p) => Math.min(analysisData.length, p + 1))}
             disabled={plyIndex === analysisData.length}
             aria-label="Next move"
-            className="h-10 rounded-xl bg-[#09090B] text-white flex items-center justify-center disabled:opacity-30 hover:bg-zinc-800"
+            className="h-10 rounded-xl bg-white text-black flex items-center justify-center disabled:opacity-30 hover:bg-zinc-200 transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -235,7 +231,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
             onClick={() => setPlyIndex(analysisData.length)}
             disabled={plyIndex === analysisData.length}
             aria-label="Last move"
-            className="h-10 rounded-xl bg-white border border-black/8 flex items-center justify-center text-[#09090B] disabled:opacity-30 hover:bg-zinc-100"
+            className="h-10 rounded-xl obsidian-glass-card flex items-center justify-center text-white disabled:opacity-30 hover:bg-white hover:text-black transition-colors"
           >
             <ChevronsRight className="w-4 h-4" />
           </button>
@@ -246,19 +242,19 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
           {currentMove ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#09090B]">
+                <span className="font-black text-white">
                   {currentMove.moveNumber}
                   {currentMove.color === 'w' ? '. ' : '... '}
                   {currentMove.san}
                 </span>
-                <span className="text-zinc-500 font-mono-tabular">
+                <span className="text-zinc-300 font-extrabold font-mono-tabular">
                   {currentMove.quality} · Eval {formatEvalLabel(currentMove.evalAfterCp)}
                 </span>
               </div>
-              <p className="text-xs text-zinc-600 leading-relaxed">{currentMove.comment}</p>
+              <p className="text-xs font-extrabold text-zinc-200 leading-relaxed">{currentMove.comment}</p>
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs font-extrabold text-zinc-300">
               Starting position. Step forward to inspect move evaluations and engine suggestions.
             </p>
           )}
@@ -268,11 +264,11 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
         {matchReel.length > 0 && (
           <div className="luxury-card rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-black flex items-center gap-1.5">
+              <span className="font-black text-white flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Cinematic Match Reel</span>
               </span>
-              <span className="text-[11px] font-bold text-zinc-500">Tap to jump</span>
+              <span className="text-[11px] font-extrabold text-zinc-300">Tap to jump</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {matchReel.map((moment) => {
@@ -282,24 +278,24 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                     key={moment.ply}
                     type="button"
                     onClick={() => setPlyIndex(moment.ply)}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2.5 rounded-xl border text-left active:scale-[0.98] transition-transform transition-colors duration-150 ${
                       active
-                        ? 'bg-black text-white border-black shadow-sm'
-                        : 'bg-[#F6F6F8] text-black border-black/10 hover:border-black/35'
+                        ? 'bg-white text-black border-white shadow-md'
+                        : 'bg-black/55 text-white border-white/16 hover:border-white/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
-                      <span className={active ? 'text-zinc-300' : 'text-zinc-500'}>
+                    <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider">
+                      <span className={active ? 'text-zinc-700' : 'text-zinc-300'}>
                         {moment.tag}
                       </span>
                       <span className="font-mono-tabular">{moment.evalLabel}</span>
                     </div>
-                    <p className="text-xs font-mono-tabular font-extrabold mt-0.5 truncate">
+                    <p className="text-xs font-mono-tabular font-black mt-0.5 truncate">
                       {moment.moveLabel}
                     </p>
                     <p
-                      className={`text-[10.5px] font-medium truncate mt-0.5 ${
-                        active ? 'text-zinc-300' : 'text-zinc-600'
+                      className={`text-[10.5px] font-extrabold truncate mt-0.5 ${
+                        active ? 'text-zinc-700' : 'text-zinc-300'
                       }`}
                     >
                       {moment.title}
@@ -314,20 +310,20 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
         {/* Evaluation Graph */}
         {analysisData.length > 1 && (
           <div className="luxury-card rounded-2xl p-3">
-            <div className="flex justify-between text-[11px] text-zinc-500 mb-1.5">
+            <div className="flex justify-between text-[11px] font-extrabold text-zinc-300 mb-1.5">
               <span>Evaluation Advantage</span>
-              <span className="font-mono-tabular">{analysisData.length} plies</span>
+              <span className="font-mono-tabular text-white">{analysisData.length} plies</span>
             </div>
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-14 bg-[#F6F6F8] rounded-xl border border-black/6">
-              <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(0,0,0,0.15)" strokeWidth="0.6" />
-              <polygon points={chartPoints} fill="rgba(9,9,11,0.18)" />
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-14 bg-black/60 rounded-xl border border-white/14">
+              <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(255,255,255,0.22)" strokeWidth="0.6" />
+              <polygon points={chartPoints} fill="rgba(255,255,255,0.28)" />
               {plyIndex > 0 && (
                 <line
                   x1={((plyIndex - 1) / Math.max(1, analysisData.length - 1)) * 100}
                   y1="0"
                   x2={((plyIndex - 1) / Math.max(1, analysisData.length - 1)) * 100}
                   y2="100"
-                  stroke="#09090B"
+                  stroke="#FFFFFF"
                   strokeWidth="1.2"
                 />
               )}
@@ -338,28 +334,28 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
         {/* Accuracy Breakdown */}
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="luxury-card rounded-2xl py-2.5 px-2">
-            <p className="text-base font-mono-tabular font-semibold text-[#09090B]">
+            <p className="text-base font-mono-tabular font-black text-white">
               {summaryCounts.Best + summaryCounts.Great}
             </p>
-            <p className="text-[11px] text-zinc-500">Best / Great</p>
+            <p className="text-[11px] font-extrabold text-zinc-300">Best / Great</p>
           </div>
           <div className="luxury-card rounded-2xl py-2.5 px-2">
-            <p className="text-base font-mono-tabular font-semibold text-[#09090B]">
+            <p className="text-base font-mono-tabular font-black text-white">
               {summaryCounts.Inaccuracy}
             </p>
-            <p className="text-[11px] text-zinc-500">Inaccuracies</p>
+            <p className="text-[11px] font-extrabold text-zinc-300">Inaccuracies</p>
           </div>
           <div className="luxury-card rounded-2xl py-2.5 px-2">
-            <p className="text-base font-mono-tabular font-semibold text-[#09090B]">
+            <p className="text-base font-mono-tabular font-black text-white">
               {summaryCounts.Mistake + summaryCounts.Blunder}
             </p>
-            <p className="text-[11px] text-zinc-500">Mistakes</p>
+            <p className="text-[11px] font-extrabold text-zinc-300">Mistakes</p>
           </div>
         </div>
 
         {/* Move List Grid */}
         <div className="luxury-card rounded-2xl p-3.5">
-          <p className="text-xs font-medium text-zinc-500 mb-2">Move Log</p>
+          <p className="text-xs font-black uppercase tracking-[0.12em] text-zinc-300 mb-2">Move Log</p>
           <div className="grid grid-cols-2 gap-1.5">
             {analysisData.map((m) => {
               const active = plyIndex === m.ply;
@@ -368,17 +364,17 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                   key={m.ply}
                   type="button"
                   onClick={() => setPlyIndex(m.ply)}
-                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs border transition-colors ${
+                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs border active:scale-95 transition-transform transition-colors duration-150 ${
                     active
-                      ? 'bg-[#09090B] text-white border-[#09090B] font-medium'
-                      : 'bg-[#F8F8FA] text-[#09090B] border-black/6 hover:border-black/25'
+                      ? 'bg-white text-black border-white font-black'
+                      : 'bg-black/55 text-white border-white/14 hover:border-white/40 font-extrabold'
                   }`}
                 >
-                  <span className="font-mono-tabular">
+                  <span className="font-mono-tabular font-black">
                     {m.moveNumber}
                     {m.color === 'w' ? '.' : '...'} {m.san}
                   </span>
-                  <span className={`text-[10px] ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                  <span className={`text-[10px] font-extrabold ${active ? 'text-zinc-700' : 'text-zinc-300'}`}>
                     {m.quality}
                   </span>
                 </button>
