@@ -1,0 +1,6 @@
+{
+  "name": "Obsidian Chess",
+  "description": "Offline luxury minimalist portrait chess in 2D and 3D with ranked ELO matchmaking, tactical puzzles, pro training modules, computer-assisted hints, and post-game analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
