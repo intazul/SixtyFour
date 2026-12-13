@@ -11,7 +11,7 @@ interface PieceIconProps {
   className?: string;
 }
 
-export const ChessPiece2D: React.FC<PieceIconProps> = ({
+export const ChessPiece2D: React.FC<PieceIconProps> = React.memo(({
   type,
   color,
   styleId,
@@ -96,7 +96,7 @@ export const ChessPiece2D: React.FC<PieceIconProps> = ({
       )}
     </svg>
   );
-};
+});
 
 function renderStaunton(
   type: PieceType,

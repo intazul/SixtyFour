@@ -1,5 +1,5 @@
 import { Chess, Move, PieceSymbol, Square } from 'chess.js';
-import { AnalyzedMove, BotOpponent, GameMode, HintInfo, MoveQuality, PieceColor, XRayAnalysis } from '../types/chess';
+import { AnalyzedMove, BotOpponent, GameMode, HintInfo, MoveQuality, PieceColor, WinProbability, XRayAnalysis } from '../types/chess';
 
 const PIECE_VALUES: Record<PieceSymbol, number> = {
   p: 100,
@@ -435,7 +435,8 @@ export function analyzeFullGame(pgn: string, playerColor: PieceColor): {
     const fenBefore = sim.fen();
     const isBook = i < 6 && Boolean(OPENING_BOOK[getBookKey(fenBefore)]?.includes(played.san));
 
-    const best = findBestMove(fenBefore, 2, 75);
+    // Keep per-ply budget tight so background worker completes quickly even on long games
+    const best = i < 70 ? findBestMove(fenBefore, 2, 36) : findBestMove(fenBefore, 1, 12);
     sim.move(played.san);
     const fenAfter = sim.fen();
     const evalAfter = evaluateBoard(sim);
@@ -509,6 +510,19 @@ export function detectBrilliancy(
   const afterChess = new Chess(fenBefore);
   afterChess.move(move.san);
 
+  // Fast-path checkmate so victory never pauses on minimax search
+  if (afterChess.isCheckmate()) {
+    const sacrificeRisk = pieceVal - capturedVal;
+    if (move.piece !== 'p' && move.piece !== 'k' && sacrificeRisk >= 200) {
+      return {
+        isBrilliancy: true,
+        title: 'Immortal Checkmate Sacrifice',
+        description: `${move.san} delivers a decisive sacrificial checkmate on ${move.to}.`,
+      };
+    }
+    return { isBrilliancy: false, title: '', description: '' };
+  }
+
   // Check if the moved piece (non-pawn, non-king) can now be captured by the opponent
   if (move.piece !== 'p' && move.piece !== 'k') {
     const oppMoves = afterChess.moves({ verbose: true });
@@ -517,15 +531,13 @@ export function detectBrilliancy(
 
     if (capturesOnSquare.length > 0 && sacrificeRisk >= 200) {
       // Confirm the engine still evaluates this positively or forcing
-      const bestReply = findBestMove(afterChess.fen(), 2, 140);
+      const bestReply = findBestMove(afterChess.fen(), 2, 65);
       const replyEvalForMover = bestReply ? bestReply.evalWhiteCp * sign : signedEval;
 
-      if (replyEvalForMover >= 110 || afterChess.inCheck() || afterChess.isCheckmate()) {
-        const title = afterChess.isCheckmate()
-          ? 'Immortal Checkmate Sacrifice'
-          : afterChess.inCheck()
-            ? 'Forcing Sacrifice (!!)'
-            : 'Obsidian Sacrifice (!!)';
+      if (replyEvalForMover >= 110 || afterChess.inCheck()) {
+        const title = afterChess.inCheck()
+          ? 'Forcing Sacrifice (!!)'
+          : 'Obsidian Sacrifice (!!)';
         const description = `${move.san} sacrifices the ${PIECE_NAMES[move.piece]} on ${move.to} while retaining a winning tactical initiative.`;
         return { isBrilliancy: true, title, description };
       }
@@ -732,11 +744,15 @@ export function evaluatePlayerMoveStamp(
   if (isBrilliancy) {
     return { badge: '!!', label: 'Brilliant' };
   }
+  // Instant stamp on checkmate without running a synchronous search
+  if (move.san.includes('#')) {
+    return { badge: '!!', label: 'Checkmate' };
+  }
   // Skip opening first 2 moves to keep early play uncluttered
   const fullMovePart = Number(fenBefore.split(' ')[5] ?? '1');
   if (fullMovePart <= 2) return null;
 
-  const best = findBestMove(fenBefore, 2, 42);
+  const best = findBestMove(fenBefore, 2, 34);
   if (!best) return null;
 
   const sign = move.color === 'w' ? 1 : -1;
@@ -751,6 +767,66 @@ export function evaluatePlayerMoveStamp(
   }
   return null;
 }
+
+/**
+ * Calibrated Win / Draw / Loss probability from centipawn evaluation (player perspective).
+ */
+export function computeWinProbability(evalWhiteCp: number, playerColor: PieceColor): WinProbability {
+  const playerCp = playerColor === 'w' ? evalWhiteCp : -evalWhiteCp;
+
+  if (playerCp >= 50000) {
+    return {
+      winPct: 100,
+      drawPct: 0,
+      lossPct: 0,
+      canWin: true,
+      verdict: 'Forced Checkmate · Winning',
+      evalCp: evalWhiteCp,
+    };
+  }
+  if (playerCp <= -50000) {
+    return {
+      winPct: 0,
+      drawPct: 0,
+      lossPct: 100,
+      canWin: false,
+      verdict: 'Opponent Has Forced Mate',
+      evalCp: evalWhiteCp,
+    };
+  }
+
+  // Smooth Lichess/Stockfish logistic expectation + realistic draw bell curve around 0cp
+  const expected = 1 / (1 + Math.exp(-0.0042 * playerCp));
+  const drawFactor = Math.exp(-Math.pow(playerCp / 260, 2));
+  const drawPct = Math.round(Math.max(4, Math.min(34, 30 * drawFactor)));
+  const remaining = 100 - drawPct;
+  const winPct = Math.max(1, Math.min(remaining - 1, Math.round(expected * remaining)));
+  const lossPct = Math.max(0, 100 - winPct - drawPct);
+
+  const canWin = winPct >= 28;
+  let verdict = 'Can Win · Balanced Path';
+  if (winPct >= 70) {
+    verdict = 'Can Win · Dominant Advantage';
+  } else if (winPct >= 54) {
+    verdict = 'Can Win · Favorable Path';
+  } else if (winPct >= 40) {
+    verdict = 'Can Win · Equal Battle';
+  } else if (winPct >= 28) {
+    verdict = 'Can Still Win · Uphill Fight';
+  } else {
+    verdict = 'Risky Path · Recovery Needed';
+  }
+
+  return {
+    winPct,
+    drawPct,
+    lossPct,
+    canWin,
+    verdict,
+    evalCp: evalWhiteCp,
+  };
+}
+
 
 
 

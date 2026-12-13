@@ -18,8 +18,10 @@ import {
   Eye,
   RotateCcw,
   ChevronRight,
+  Compass,
 } from 'lucide-react';
 import {
+  AnalyzedMove,
   AppSettings,
   BlindfoldStage,
   BotOpponent,
@@ -29,6 +31,7 @@ import {
   GameMode,
   GauntletPerk,
   GauntletState,
+  GoldenRouteStep,
   HintInfo,
   MatchRecord,
   MoveStamp,
@@ -37,18 +40,22 @@ import {
   PlayerStats,
   PremoveSpec,
   TimeControl,
+  WinProbability,
 } from './types/chess';
 import { BOT_OPPONENTS, TIME_CONTROLS, matchOpponentByElo } from './data/opponents';
+import {
+  OPENING_GUIDE_LINES,
+  doesHistoryMatchOpeningPrefix,
+  getOpeningById,
+} from './data/openings';
 import { getDailyPuzzle } from './data/puzzles';
 import { GAUNTLET_PERKS } from './data/skins';
 import {
-  analyzeFullGame,
   chooseBotMove,
+  computeWinProbability,
   computeXRayThreats,
-  detectBrilliancy,
   detectOpeningName,
   evaluateBoard,
-  evaluatePlayerMoveStamp,
   explainMove,
   formatEvalLabel,
   getComputerHint,
@@ -259,11 +266,28 @@ export default function App() {
   const [shakeTrigger, setShakeTrigger] = useState<number>(0);
   const [openingName, setOpeningName] = useState<string | null>(null);
 
+  // Opening Guide (Learning-Only) State
+  const [activeOpeningId, setActiveOpeningId] = useState<string>(OPENING_GUIDE_LINES[0].id);
+  const activeOpeningIdRef = useRef<string>(OPENING_GUIDE_LINES[0].id);
+  const [openingDeviated, setOpeningDeviated] = useState<boolean>(false);
+  const openingDeviatedRef = useRef<boolean>(false);
+  const [openingBookCompleted, setOpeningBookCompleted] = useState<boolean>(false);
+  const [openingWinProb, setOpeningWinProb] = useState<WinProbability>(() =>
+    computeWinProbability(20, 'w')
+  );
+  const [openingRecoveryMove, setOpeningRecoveryMove] = useState<{
+    from: string;
+    to: string;
+    san: string;
+  } | null>(null);
+  const [openingEvalLoading, setOpeningEvalLoading] = useState<boolean>(false);
+
   const [gameResult, setGameResult] = useState<{
     result: 'win' | 'loss' | 'draw';
     reason: string;
     eloDelta: number;
     record: MatchRecord;
+    analysisPending?: boolean;
   } | null>(null);
 
   const botTimeoutRef = useRef<number | null>(null);
@@ -272,6 +296,75 @@ export default function App() {
   const gameIdRef = useRef<number>(1);
   const playerMovesRef = useRef<number>(0);
   const handlePlayerMoveRef = useRef<((from: string, to: string, promotion?: PieceType) => boolean) | null>(null);
+
+  const getBotWorker = useCallback((): Worker | null => {
+    if (typeof Worker === 'undefined') return null;
+    if (!botWorkerRef.current) {
+      try {
+        botWorkerRef.current = new Worker(new URL('./engine/botWorker.ts', import.meta.url), {
+          type: 'module',
+        });
+      } catch {
+        return null;
+      }
+    }
+    return botWorkerRef.current;
+  }, []);
+
+  const requestOpeningEval = useCallback(
+    (fenSnap: string, pColor: PieceColor, currentGameId: number) => {
+      try {
+        const quickCp = evaluateBoard(new Chess(fenSnap));
+        setOpeningWinProb(computeWinProbability(quickCp, pColor));
+      } catch {
+        // Ignore parse issues
+      }
+
+      const worker = getBotWorker();
+      if (!worker) {
+        setOpeningEvalLoading(false);
+        return;
+      }
+
+      setOpeningRecoveryMove(null);
+      setOpeningEvalLoading(true);
+      const reqId = ++workerReqIdRef.current;
+
+      const handleMessage = (
+        ev: MessageEvent<{
+          type?: string;
+          requestId: number;
+          bestMove?: { from: string; to: string; san: string } | null;
+          evalWhiteCp?: number;
+        }>
+      ) => {
+        if (ev.data.requestId !== reqId) return;
+        worker.removeEventListener('message', handleMessage);
+        worker.removeEventListener('error', handleError);
+        if (gameIdRef.current !== currentGameId) return;
+        setOpeningEvalLoading(false);
+        setOpeningWinProb(computeWinProbability(ev.data.evalWhiteCp ?? 0, pColor));
+        setOpeningRecoveryMove(ev.data.bestMove ?? null);
+      };
+
+      const handleError = () => {
+        worker.removeEventListener('message', handleMessage);
+        worker.removeEventListener('error', handleError);
+        if (gameIdRef.current === currentGameId) {
+          setOpeningEvalLoading(false);
+        }
+      };
+
+      worker.addEventListener('message', handleMessage);
+      worker.addEventListener('error', handleError);
+      worker.postMessage({
+        type: 'evalPosition',
+        requestId: reqId,
+        fen: fenSnap,
+      });
+    },
+    [getBotWorker]
+  );
 
   const updateSettings = (partial: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -300,11 +393,10 @@ export default function App() {
 
       const pgn = chessRef.current.pgn();
       const plyCount = Math.max(chessRef.current.history().length, playerMovesRef.current * 2);
-      const { moves, playerAccuracy } = pgn
-        ? analyzeFullGame(pgn, playerColor)
-        : { moves: [], playerAccuracy: 86 };
+      const isLearningOnly = gameMode === 'openinglab';
 
       const countsForRating =
+        !isLearningOnly &&
         plyCount >= 2 &&
         (gameMode === 'ranked' ||
           gameMode === 'blindfold' ||
@@ -334,26 +426,40 @@ export default function App() {
       }
 
       const newElo = Math.max(100, stats.elo + eloDelta);
+      const initialAccuracy = result === 'win' ? 88 : result === 'draw' ? 82 : 76;
+      const recordId = `match-${Date.now()}`;
       const record: MatchRecord = {
-        id: `match-${Date.now()}`,
+        id: recordId,
         dateIso: new Date().toISOString(),
         mode: gameMode,
         playerColor,
-        opponentName: gameMode === 'passplay' ? 'Local Challenger' : opponent.name,
+        opponentName:
+          gameMode === 'passplay'
+            ? 'Local Challenger'
+            : isLearningOnly
+              ? `${getOpeningById(activeOpeningIdRef.current).shortName} Coach`
+              : opponent.name,
         opponentElo: gameMode === 'passplay' ? stats.elo : opponent.elo,
         result,
         resultReason: reason,
         eloBefore: stats.elo,
         eloAfter: newElo,
         eloDelta,
-        timeControlLabel: timeControl.label,
+        timeControlLabel: isLearningOnly ? 'Learning' : timeControl.label,
         movesCount: Math.ceil(plyCount / 2),
-        accuracy: playerAccuracy,
+        accuracy: initialAccuracy,
         pgn,
-        analysis: moves,
+        analysis: undefined,
       };
 
-      setGameResult({ result, reason, eloDelta, record });
+      const shouldRunWorkerAnalysis = Boolean(pgn && plyCount >= 2);
+      setGameResult({
+        result,
+        reason,
+        eloDelta,
+        record,
+        analysisPending: shouldRunWorkerAnalysis,
+      });
       triggerHaptic(result === 'win' ? 'win' : 'check', settings.hapticsEnabled, settings.soundEnabled);
 
       // Gauntlet progression
@@ -366,14 +472,14 @@ export default function App() {
         }
       }
 
-      if (plyCount >= 2) {
+      if (plyCount >= 2 && !isLearningOnly) {
         setStats((prev) => {
           const nextGames = prev.gamesPlayed + 1;
           const nextStreak = result === 'win' ? prev.currentStreak + 1 : 0;
           const nextAvgAcc =
             prev.gamesPlayed === 0
-              ? playerAccuracy
-              : Math.round((prev.averageAccuracy * prev.gamesPlayed + playerAccuracy) / nextGames);
+              ? initialAccuracy
+              : Math.round((prev.averageAccuracy * prev.gamesPlayed + initialAccuracy) / nextGames);
 
           const prevRivalryMap = prev.botRivalries ?? {};
           const prevBotRiv = prevRivalryMap[opponent.id] ?? {
@@ -456,6 +562,97 @@ export default function App() {
           saveMatches(updated);
           return updated;
         });
+      } else if (plyCount >= 2 && isLearningOnly) {
+        setStats((prev) => {
+          const updated: PlayerStats = {
+            ...prev,
+            activityDays: appendActivityDay(prev.activityDays),
+          };
+          saveStats(updated);
+          return updated;
+        });
+      }
+
+      // Run full post-game move analysis strictly off the main thread so Victory opens at 60fps
+      if (shouldRunWorkerAnalysis) {
+        const worker = getBotWorker();
+        if (worker) {
+          const reqId = ++workerReqIdRef.current;
+          const handleAnalysisMessage = (
+            ev: MessageEvent<{
+              type?: string;
+              requestId: number;
+              moves?: AnalyzedMove[];
+              playerAccuracy?: number;
+            }>
+          ) => {
+            if (ev.data.requestId !== reqId) return;
+            worker.removeEventListener('message', handleAnalysisMessage);
+            worker.removeEventListener('error', handleAnalysisError);
+
+            const analyzedMoves = ev.data.moves ?? [];
+            const exactAccuracy = ev.data.playerAccuracy ?? initialAccuracy;
+            const enrichedRecord: MatchRecord = {
+              ...record,
+              accuracy: exactAccuracy,
+              analysis: analyzedMoves,
+            };
+
+            setGameResult((cur) =>
+              cur && cur.record.id === recordId
+                ? { ...cur, record: enrichedRecord, analysisPending: false }
+                : cur
+            );
+            setAnalyzingState((cur) =>
+              cur && cur.match.id === recordId ? { ...cur, match: enrichedRecord } : cur
+            );
+
+            if (!isLearningOnly) {
+              setMatches((prev) => {
+                const updated = prev.map((m) => (m.id === recordId ? enrichedRecord : m));
+                saveMatches(updated);
+                return updated;
+              });
+              setStats((prev) => {
+                if (prev.gamesPlayed <= 0) return prev;
+                const correctedAvg = Math.max(
+                  1,
+                  Math.min(
+                    100,
+                    Math.round(
+                      (prev.averageAccuracy * prev.gamesPlayed - initialAccuracy + exactAccuracy) /
+                        prev.gamesPlayed
+                    )
+                  )
+                );
+                const updated = { ...prev, averageAccuracy: correctedAvg };
+                saveStats(updated);
+                return updated;
+              });
+            }
+          };
+
+          const handleAnalysisError = () => {
+            worker.removeEventListener('message', handleAnalysisMessage);
+            worker.removeEventListener('error', handleAnalysisError);
+            setGameResult((cur) =>
+              cur && cur.record.id === recordId ? { ...cur, analysisPending: false } : cur
+            );
+          };
+
+          worker.addEventListener('message', handleAnalysisMessage);
+          worker.addEventListener('error', handleAnalysisError);
+          worker.postMessage({
+            type: 'analyzeGame',
+            requestId: reqId,
+            pgn,
+            playerColor,
+          });
+        } else {
+          setGameResult((cur) =>
+            cur && cur.record.id === recordId ? { ...cur, analysisPending: false } : cur
+          );
+        }
       }
     },
     [
@@ -464,6 +661,7 @@ export default function App() {
       gauntletState.perks,
       gauntletState.stage,
       gauntletState.totalStages,
+      getBotWorker,
       opponent,
       playerColor,
       settings.hapticsEnabled,
@@ -527,6 +725,37 @@ export default function App() {
       setEvalCp(newEval);
       setOpeningName(detectOpeningName(c.history()));
 
+      // Opening Guide (Learning-Only) route tracking & deviation win-probability check
+      if (gameMode === 'openinglab') {
+        const activeOp = getOpeningById(activeOpeningIdRef.current);
+        const histSan = c.history();
+        const stillOnBook = doesHistoryMatchOpeningPrefix(histSan, activeOp);
+        if (stillOnBook) {
+          openingDeviatedRef.current = false;
+          setOpeningDeviated(false);
+          setOpeningRecoveryMove(null);
+          if (histSan.length >= activeOp.steps.length) {
+            setOpeningBookCompleted(true);
+            if (!isBotMove) {
+              triggerBanner(`${activeOp.name} Mastered · Free Play Active`);
+            }
+            requestOpeningEval(newFen, playerColor, gameIdRef.current);
+          } else {
+            setOpeningBookCompleted(false);
+            setOpeningWinProb(computeWinProbability(newEval, playerColor));
+          }
+        } else {
+          const justDeviated = !openingDeviatedRef.current;
+          openingDeviatedRef.current = true;
+          setOpeningDeviated(true);
+          setOpeningBookCompleted(false);
+          if (justDeviated && !isBotMove) {
+            triggerBanner('Custom Path · Live Win Odds Active');
+          }
+          requestOpeningEval(newFen, playerColor, gameIdRef.current);
+        }
+      }
+
       // Bounty Hunt tracking
       let specialCuePlayed = false;
       if (gameMode === 'bounty' && !bountyClaimedRef.current && bountySquareRef.current) {
@@ -548,58 +777,87 @@ export default function App() {
         }
       }
 
-      // Live Brilliancy (!!) + Move Stamp Callout on Player Moves
-      let isBrilliancyMove = false;
-      if (!isBotMove) {
-        const br = detectBrilliancy(move.before, move, newEval);
-        isBrilliancyMove = br.isBrilliancy;
-        const stamp = evaluatePlayerMoveStamp(move.before, move, newEval, br.isBrilliancy);
-        if (moveStampTimerRef.current) {
-          clearTimeout(moveStampTimerRef.current);
-        }
-        if (stamp) {
-          setMoveStamp({ square: move.to, badge: stamp.badge, label: stamp.label });
-          moveStampTimerRef.current = window.setTimeout(() => {
-            setMoveStamp((cur) => (cur?.square === move.to ? null : cur));
-          }, 2200);
-        } else {
-          setMoveStamp(null);
-        }
+      // Off-thread Brilliancy (!!) + Move Stamp Callout on Player Moves (0ms main-thread block!)
+      if (!isBotMove && gameMode !== 'openinglab') {
+        const worker = getBotWorker();
+        const currentGameId = gameIdRef.current;
+        const moveSnap = move;
+        if (worker) {
+          const reqId = ++workerReqIdRef.current;
+          const handleEvalMoveMsg = (
+            ev: MessageEvent<{
+              type?: string;
+              requestId: number;
+              brilliancy?: { isBrilliancy: boolean; title: string; description: string };
+              stamp?: { badge: '!!' | '!' | '?!' | '?' | '??'; label: string } | null;
+            }>
+          ) => {
+            if (ev.data.requestId !== reqId) return;
+            worker.removeEventListener('message', handleEvalMoveMsg);
+            worker.removeEventListener('error', handleEvalMoveErr);
+            if (gameIdRef.current !== currentGameId) return;
 
-        if (br.isBrilliancy) {
-          triggerHaptic('brilliancy', settings.hapticsEnabled, settings.soundEnabled);
-          triggerBanner(`!! ${br.title}`);
-          specialCuePlayed = true;
-          const record: BrilliancyRecord = {
-            id: `br-${Date.now()}`,
-            dateIso: new Date().toISOString(),
-            san: move.san,
-            from: move.from,
-            to: move.to,
-            fenBefore: move.before,
-            fenAfter: newFen,
-            opponentName: gameMode === 'passplay' ? 'Local Challenger' : opponent.name,
-            title: br.title,
-            description: br.description,
-            playerColor,
-          };
-          setStats((prev) => {
-            const list = prev.brilliancies ?? [];
-            if (list.some((x) => x.fenBefore === record.fenBefore && x.san === record.san)) {
-              return prev;
+            const stamp = ev.data.stamp ?? null;
+            const br = ev.data.brilliancy;
+
+            if (moveStampTimerRef.current) {
+              clearTimeout(moveStampTimerRef.current);
             }
-            const updated: PlayerStats = {
-              ...prev,
-              brilliancies: [record, ...list].slice(0, 24),
-            };
-            saveStats(updated);
-            return updated;
+            if (stamp) {
+              setMoveStamp({ square: moveSnap.to, badge: stamp.badge, label: stamp.label });
+              moveStampTimerRef.current = window.setTimeout(() => {
+                setMoveStamp((cur) => (cur?.square === moveSnap.to ? null : cur));
+              }, 2000);
+            } else {
+              setMoveStamp(null);
+            }
+
+            if (br?.isBrilliancy) {
+              triggerHaptic('brilliancy', settings.hapticsEnabled, settings.soundEnabled);
+              triggerBanner(`!! ${br.title}`);
+              const record: BrilliancyRecord = {
+                id: `br-${Date.now()}`,
+                dateIso: new Date().toISOString(),
+                san: moveSnap.san,
+                from: moveSnap.from,
+                to: moveSnap.to,
+                fenBefore: moveSnap.before,
+                fenAfter: newFen,
+                opponentName: gameMode === 'passplay' ? 'Local Challenger' : opponent.name,
+                title: br.title,
+                description: br.description,
+                playerColor,
+              };
+              setStats((prev) => {
+                const list = prev.brilliancies ?? [];
+                if (list.some((x) => x.fenBefore === record.fenBefore && x.san === record.san)) {
+                  return prev;
+                }
+                const updated: PlayerStats = {
+                  ...prev,
+                  brilliancies: [record, ...list].slice(0, 24),
+                };
+                saveStats(updated);
+                return updated;
+              });
+            }
+          };
+
+          const handleEvalMoveErr = () => {
+            worker.removeEventListener('message', handleEvalMoveMsg);
+            worker.removeEventListener('error', handleEvalMoveErr);
+          };
+
+          worker.addEventListener('message', handleEvalMoveMsg);
+          worker.addEventListener('error', handleEvalMoveErr);
+          worker.postMessage({
+            type: 'evaluatePlayerMove',
+            requestId: reqId,
+            fenBefore: moveSnap.before,
+            move: moveSnap,
+            evalAfterCp: newEval,
           });
         }
-      }
-
-      if (c.isCheckmate() || isBrilliancyMove) {
-        setShakeTrigger((n) => n + 1);
       }
 
       if (!specialCuePlayed) {
@@ -655,10 +913,13 @@ export default function App() {
     },
     [
       checkNaturalGameOver,
+      finalizeGame,
       gameMode,
+      getBotWorker,
       opponent.name,
       playerColor,
       plyCounter,
+      requestOpeningEval,
       settings.hapticsEnabled,
       settings.soundEnabled,
       settings.teachingEnabled,
@@ -711,7 +972,7 @@ export default function App() {
 
     const currentGameId = gameIdRef.current;
     setBotThinking(true);
-    const delay = 175 + Math.floor(Math.random() * 45);
+    const delay = 110 + Math.floor(Math.random() * 30);
 
     botTimeoutRef.current = window.setTimeout(() => {
       if (gameIdRef.current !== currentGameId) return;
@@ -722,16 +983,25 @@ export default function App() {
       }
 
       const fenSnap = activeChess.fen();
-      const plySnap = activeChess.history().length;
+      const historySnap = activeChess.history();
+      const plySnap = historySnap.length;
 
-      if (typeof Worker !== 'undefined') {
+      // In Opening Guide mode, play the exact scripted book reply while player is on the Golden Route
+      if (gameMode === 'openinglab' && !openingDeviatedRef.current) {
+        const activeOp = getOpeningById(activeOpeningIdRef.current);
+        if (
+          doesHistoryMatchOpeningPrefix(historySnap, activeOp) &&
+          plySnap < activeOp.steps.length
+        ) {
+          const scripted = activeOp.steps[plySnap];
+          finishBotTurnMove({ from: scripted.from, to: scripted.to }, currentGameId);
+          return;
+        }
+      }
+
+      const worker = getBotWorker();
+      if (worker) {
         try {
-          if (!botWorkerRef.current) {
-            botWorkerRef.current = new Worker(new URL('./engine/botWorker.ts', import.meta.url), {
-              type: 'module',
-            });
-          }
-          const worker = botWorkerRef.current;
           const reqId = ++workerReqIdRef.current;
 
           const handleMessage = (
@@ -753,6 +1023,7 @@ export default function App() {
           worker.addEventListener('message', handleMessage);
           worker.addEventListener('error', handleError);
           worker.postMessage({
+            type: 'botMove',
             requestId: reqId,
             fen: fenSnap,
             opponent,
@@ -768,7 +1039,7 @@ export default function App() {
       const botMove = chooseBotMove(fenSnap, opponent, plySnap, gameMode);
       finishBotTurnMove(botMove, currentGameId);
     }, delay);
-  }, [finishBotTurnMove, gameMode, gameResult, opponent, playerColor]);
+  }, [finishBotTurnMove, gameMode, gameResult, getBotWorker, opponent, playerColor]);
 
   const handlePlayerMove = useCallback(
     (from: string, to: string, promotion?: PieceType): boolean => {
@@ -848,6 +1119,7 @@ export default function App() {
       briefing?: string;
       preserveGauntlet?: GauntletState;
       endgameBoss?: EndgameBossTrial;
+      openingId?: string;
     }) => {
       if (botTimeoutRef.current) {
         clearTimeout(botTimeoutRef.current);
@@ -885,8 +1157,36 @@ export default function App() {
       });
       setTwinKnightArmed(false);
 
+      // Opening Guide configuration
+      const openingSpec =
+        config.mode === 'openinglab'
+          ? getOpeningById(config.openingId ?? activeOpeningIdRef.current)
+          : null;
+      const effectivePlayerColor = openingSpec ? openingSpec.playerColor : config.playerColor;
+      const effectiveTimeControl: TimeControl =
+        config.mode === 'openinglab'
+          ? {
+              id: 'untimed-learning',
+              label: 'Learning',
+              category: 'Untimed',
+              minutes: 0,
+              increment: 0,
+            }
+          : config.timeControl;
+
+      if (openingSpec) {
+        activeOpeningIdRef.current = openingSpec.id;
+        setActiveOpeningId(openingSpec.id);
+        openingDeviatedRef.current = false;
+        setOpeningDeviated(false);
+        setOpeningBookCompleted(false);
+        setOpeningRecoveryMove(null);
+        setOpeningEvalLoading(false);
+        setOpeningWinProb(computeWinProbability(20, openingSpec.playerColor));
+      }
+
       const chess = new Chess();
-      if (config.initialFen) {
+      if (config.initialFen && config.mode !== 'openinglab') {
         try {
           chess.load(config.initialFen);
         } catch {
@@ -899,22 +1199,22 @@ export default function App() {
       setPlyCounter(0);
       setGameMode(config.mode);
       setOpponent(effectiveOpponent);
-      setTimeControl(config.timeControl);
-      setPlayerColor(config.playerColor);
+      setTimeControl(effectiveTimeControl);
+      setPlayerColor(effectivePlayerColor);
 
       const tempoBonus =
         config.mode === 'gauntlet' && gState.perks.includes('tempo_surge') ? 45 : 0;
-      const baseSeconds = config.timeControl.minutes * 60;
+      const baseSeconds = effectiveTimeControl.minutes * 60;
       setWhiteTime(
-        baseSeconds > 0 ? baseSeconds + (config.playerColor === 'w' ? tempoBonus : 0) : 0
+        baseSeconds > 0 ? baseSeconds + (effectivePlayerColor === 'w' ? tempoBonus : 0) : 0
       );
       setBlackTime(
-        baseSeconds > 0 ? baseSeconds + (config.playerColor === 'b' ? tempoBonus : 0) : 0
+        baseSeconds > 0 ? baseSeconds + (effectivePlayerColor === 'b' ? tempoBonus : 0) : 0
       );
 
       // Bounty Hunt target selection
       if (config.mode === 'bounty') {
-        const oppCol: PieceColor = config.playerColor === 'w' ? 'b' : 'w';
+        const oppCol: PieceColor = effectivePlayerColor === 'w' ? 'b' : 'w';
         const target = pickBountySquare(startFen, oppCol);
         bountySquareRef.current = target;
         setBountySquare(target);
@@ -934,32 +1234,54 @@ export default function App() {
       premoveRef.current = null;
       setPremove(null);
       setMoveStamp(null);
-      setOpeningName(null);
+      setOpeningName(openingSpec ? openingSpec.name : null);
       setEvalCp(evaluateBoard(chess));
       setFlashBanner(null);
 
       setCoachNote(
         config.briefing
           ? config.briefing
-          : config.mode === 'gauntlet'
-            ? `Gauntlet Stage ${gState.stage}/5 vs ${effectiveOpponent.name}.`
-            : config.mode === 'fog'
-              ? 'Shadow Board active — enemy squares outside piece vision are veiled.'
-              : config.mode === 'blindfold'
-                ? 'Blindfold Fadeout active — pieces fade to dots on move 7 and vanish on moves 11–13.'
-                : config.mode === 'bounty'
-                  ? 'Bounty Hunt — capture the marked target within 15 moves for 2× ELO.'
-                  : config.mode === 'teaching'
-                    ? 'Coach active. Tap Hint anytime for tactical insight.'
-                    : config.mode === 'ranked'
-                      ? `Brain-matched vs ${effectiveOpponent.name} (${effectiveOpponent.elo} ELO).`
-                      : 'Match active. Play with precision.'
+          : openingSpec
+            ? `${openingSpec.name} — Follow the golden dotted path or branch off to inspect win %.`
+            : config.mode === 'gauntlet'
+              ? `Gauntlet Stage ${gState.stage}/5 vs ${effectiveOpponent.name}.`
+              : config.mode === 'fog'
+                ? 'Shadow Board active — enemy squares outside piece vision are veiled.'
+                : config.mode === 'blindfold'
+                  ? 'Blindfold Fadeout active — pieces fade to dots on move 7 and vanish on moves 11–13.'
+                  : config.mode === 'bounty'
+                    ? 'Bounty Hunt — capture the marked target within 15 moves for 2× ELO.'
+                    : config.mode === 'teaching'
+                      ? 'Coach active. Tap Hint anytime for tactical insight.'
+                      : config.mode === 'ranked'
+                        ? `Brain-matched vs ${effectiveOpponent.name} (${effectiveOpponent.elo} ELO).`
+                        : 'Match active. Play with precision.'
       );
       setAnalyzingState(null);
       setView('play');
       triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
     },
     [settings.hapticsEnabled, settings.soundEnabled, stats.elo]
+  );
+
+  const switchOpeningInGame = useCallback(
+    (openingId: string) => {
+      const op = getOpeningById(openingId);
+      startNewMatch({
+        mode: 'openinglab',
+        opponent,
+        timeControl: {
+          id: 'untimed-learning',
+          label: 'Learning',
+          category: 'Untimed',
+          minutes: 0,
+          increment: 0,
+        },
+        playerColor: op.playerColor,
+        openingId: op.id,
+      });
+    },
+    [opponent, startNewMatch]
   );
 
   // If bot plays first (e.g. player chose Black or rescued a Black position)
@@ -1104,7 +1426,26 @@ export default function App() {
     );
     setFen(c.fen());
     setHint(null);
-    setEvalCp(evaluateBoard(c));
+    const afterUndoEval = evaluateBoard(c);
+    setEvalCp(afterUndoEval);
+
+    // In Opening Guide mode, seamlessly restore Golden Route when undoing back onto the book line
+    if (gameMode === 'openinglab') {
+      const activeOp = getOpeningById(activeOpeningIdRef.current);
+      const remainingSan = c.history();
+      if (doesHistoryMatchOpeningPrefix(remainingSan, activeOp)) {
+        openingDeviatedRef.current = false;
+        setOpeningDeviated(false);
+        setOpeningBookCompleted(remainingSan.length >= activeOp.steps.length);
+        setOpeningRecoveryMove(null);
+        setOpeningWinProb(computeWinProbability(afterUndoEval, playerColor));
+      } else {
+        openingDeviatedRef.current = true;
+        setOpeningDeviated(true);
+        setOpeningBookCompleted(false);
+        requestOpeningEval(c.fen(), playerColor, gameIdRef.current);
+      }
+    }
   };
 
   const handleRank7Ascension = () => {
@@ -1226,6 +1567,149 @@ export default function App() {
     bottomColor === 'w' ? capturedInfo.materialDiffWhite : -capturedInfo.materialDiffWhite;
 
   const currentTurn = chessRef.current.turn();
+
+  // Opening Guide Golden Dotted Route & Step Metadata
+  const activeOpening = useMemo(() => getOpeningById(activeOpeningId), [activeOpeningId]);
+
+  const openingGuideState = useMemo(() => {
+    if (gameMode !== 'openinglab') {
+      return {
+        goldenRoute: [] as GoldenRouteStep[],
+        currentStep: null,
+        playerStepIndex: 0,
+        totalPlayerSteps: 0,
+      };
+    }
+
+    const hist = chessRef.current.history();
+    const ply = hist.length;
+    const totalPlayerSteps = activeOpening.steps.filter((_, idx) =>
+      activeOpening.playerColor === 'w' ? idx % 2 === 0 : idx % 2 === 1
+    ).length;
+
+    const completedPlayerSteps = hist.filter((_, idx) =>
+      activeOpening.playerColor === 'w' ? idx % 2 === 0 : idx % 2 === 1
+    ).length;
+
+    if (gameResult || botThinking || currentTurn !== playerColor) {
+      return {
+        goldenRoute: [] as GoldenRouteStep[],
+        currentStep: activeOpening.steps[Math.min(ply, activeOpening.steps.length - 1)] ?? null,
+        playerStepIndex: Math.min(completedPlayerSteps, totalPlayerSteps),
+        totalPlayerSteps,
+      };
+    }
+
+    if (!openingDeviated && !openingBookCompleted && ply < activeOpening.steps.length) {
+      const steps: GoldenRouteStep[] = [];
+      const primary = activeOpening.steps[ply];
+      if (primary) {
+        steps.push({
+          from: primary.from,
+          to: primary.to,
+          san: primary.san,
+          stepNumber: 1,
+          isPrimary: true,
+        });
+      }
+      // Show up to 2 upcoming golden dotted steps for the player's planned route
+      let previewNum = 2;
+      for (let idx = ply + 2; idx < activeOpening.steps.length && previewNum <= 3; idx += 2) {
+        const nextPlanned = activeOpening.steps[idx];
+        steps.push({
+          from: nextPlanned.from,
+          to: nextPlanned.to,
+          san: nextPlanned.san,
+          stepNumber: previewNum,
+          isPrimary: false,
+        });
+        previewNum++;
+      }
+      return {
+        goldenRoute: steps,
+        currentStep: primary ?? null,
+        playerStepIndex: Math.min(completedPlayerSteps + 1, totalPlayerSteps),
+        totalPlayerSteps,
+      };
+    }
+
+    // Off-book custom path or post-book free play: show golden dotted recovery/winning route
+    const recoveryRoute: GoldenRouteStep[] = openingRecoveryMove
+      ? [
+          {
+            from: openingRecoveryMove.from,
+            to: openingRecoveryMove.to,
+            san: openingRecoveryMove.san,
+            stepNumber: 1,
+            isPrimary: true,
+          },
+        ]
+      : [];
+
+    return {
+      goldenRoute: recoveryRoute,
+      currentStep: null,
+      playerStepIndex: Math.min(completedPlayerSteps, totalPlayerSteps),
+      totalPlayerSteps,
+    };
+  }, [
+    activeOpening,
+    botThinking,
+    currentTurn,
+    fen,
+    gameMode,
+    gameResult,
+    openingBookCompleted,
+    openingDeviated,
+    openingRecoveryMove,
+    playerColor,
+  ]);
+
+  const matchWinProb = useMemo<WinProbability>(() => {
+    if (gameResult) {
+      if (gameResult.result === 'win') {
+        return {
+          winPct: 100,
+          drawPct: 0,
+          lossPct: 0,
+          canWin: true,
+          verdict: 'Victory',
+          evalCp,
+        };
+      }
+      if (gameResult.result === 'loss') {
+        return {
+          winPct: 0,
+          drawPct: 0,
+          lossPct: 100,
+          canWin: false,
+          verdict: 'Defeat',
+          evalCp,
+        };
+      }
+      return {
+        winPct: 0,
+        drawPct: 100,
+        lossPct: 0,
+        canWin: false,
+        verdict: 'Draw',
+        evalCp,
+      };
+    }
+    if (gameMode === 'openinglab') {
+      return openingWinProb;
+    }
+    return computeWinProbability(evalCp, gameMode === 'passplay' ? 'w' : playerColor);
+  }, [evalCp, gameMode, gameResult, openingWinProb, playerColor]);
+
+  const handleSetPremove = useCallback(
+    (pm: PremoveSpec | null) => {
+      premoveRef.current = pm;
+      setPremove(pm);
+      if (pm) triggerHaptic('premove', settings.hapticsEnabled, settings.soundEnabled);
+    },
+    [settings.hapticsEnabled, settings.soundEnabled]
+  );
 
   const handleBoardSquareSelect = useCallback(
     (sq: string | null) => {
@@ -1508,39 +1992,41 @@ export default function App() {
                 </button>
 
                 <span className="text-xs text-white font-black tracking-wide truncate">
-                  {gameMode === 'gauntlet'
-                    ? `Gauntlet ${gauntletState.stage}/${gauntletState.totalStages}`
-                    : gameMode === 'koth'
-                      ? 'King of the Hill'
-                      : gameMode === 'threecheck'
-                        ? `3-Check · W ${threeChecks.w}/3 · B ${threeChecks.b}/3`
-                        : gameMode === 'asymmetric'
-                          ? 'Asymmetric Clash'
-                          : gameMode === 'shadowclone'
-                            ? 'Shadow Clone Duel'
-                            : gameMode === 'endgameboss'
-                              ? 'Endgame Boss Trial'
-                              : gameMode === 'fog'
-                                ? 'Shadow Board'
-                                : gameMode === 'blindfold'
-                                  ? blindfoldStage === 'hidden'
-                                    ? 'Blindfold · Hidden'
-                                    : blindfoldStage === 'dots'
-                                      ? 'Blindfold · Silhouettes'
-                                      : 'Blindfold · Visible'
-                                  : gameMode === 'bounty'
-                                    ? bountyClaimed
-                                      ? 'Bounty Claimed (2×)'
-                                      : `Bounty · ${bountySquare ?? 'Active'}`
-                                    : gameMode === 'timemachine'
-                                      ? 'Time-Machine Rescue'
-                                      : gameMode === 'ranked'
-                                        ? 'Brain-Matched'
-                                        : gameMode === 'teaching'
-                                          ? 'Guided Coach'
-                                          : gameMode === 'passplay'
-                                            ? 'Local 2P'
-                                            : 'Computer'}
+                  {gameMode === 'openinglab'
+                    ? `Opening Guide · ${activeOpening.shortName}`
+                    : gameMode === 'gauntlet'
+                      ? `Gauntlet ${gauntletState.stage}/${gauntletState.totalStages}`
+                      : gameMode === 'koth'
+                        ? 'King of the Hill'
+                        : gameMode === 'threecheck'
+                          ? `3-Check · W ${threeChecks.w}/3 · B ${threeChecks.b}/3`
+                          : gameMode === 'asymmetric'
+                            ? 'Asymmetric Clash'
+                            : gameMode === 'shadowclone'
+                              ? 'Shadow Clone Duel'
+                              : gameMode === 'endgameboss'
+                                ? 'Endgame Boss Trial'
+                                : gameMode === 'fog'
+                                  ? 'Shadow Board'
+                                  : gameMode === 'blindfold'
+                                    ? blindfoldStage === 'hidden'
+                                      ? 'Blindfold · Hidden'
+                                      : blindfoldStage === 'dots'
+                                        ? 'Blindfold · Silhouettes'
+                                        : 'Blindfold · Visible'
+                                    : gameMode === 'bounty'
+                                      ? bountyClaimed
+                                        ? 'Bounty Claimed (2×)'
+                                        : `Bounty · ${bountySquare ?? 'Active'}`
+                                      : gameMode === 'timemachine'
+                                        ? 'Time-Machine Rescue'
+                                        : gameMode === 'ranked'
+                                          ? 'Brain-Matched'
+                                          : gameMode === 'teaching'
+                                            ? 'Guided Coach'
+                                            : gameMode === 'passplay'
+                                              ? 'Local 2P'
+                                              : 'Computer'}
                 </span>
 
                 <button
@@ -1572,69 +2058,234 @@ export default function App() {
                 )}
               </AnimatePresence>
 
-              <main className="flex-1 flex flex-col justify-between px-3.5 py-2 bg-black/30 overflow-y-auto no-scrollbar">
-                {/* Opponent Strip */}
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl obsidian-glass-card">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full ${
-                          topColor === 'w' ? 'bg-[#F3EEE4] shadow-sm' : 'bg-zinc-900 ring-1 ring-black/80'
-                        }`}
-                      />
-                      <span className="text-xs font-bold text-white truncate">
-                        {gameMode === 'passplay' ? 'Player Two' : opponent.name}
-                      </span>
-                      <span className="text-xs font-mono-tabular font-medium text-zinc-300">
-                        {gameMode === 'passplay' ? '' : opponent.elo}
-                      </span>
+              <main className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 px-3.5 py-1.5 bg-black/30 overflow-hidden overscroll-none">
+                {/* Opponent Strip / Opening Guide HUD — Strictly Fixed Heights so the Board NEVER Shifts */}
+                {gameMode === 'openinglab' ? (
+                  <div className="space-y-1.5 shrink-0">
+                    {/* Switch Any Opening Family Live Inside the Game */}
+                    <div className="h-[30px] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {OPENING_GUIDE_LINES.map((op) => {
+                        const isActive = op.id === activeOpeningId;
+                        return (
+                          <button
+                            key={op.id}
+                            type="button"
+                            onClick={() => switchOpeningInGame(op.id)}
+                            className={`h-[28px] px-2.5 rounded-xl text-[10.5px] font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 active:scale-95 transition-transform transition-colors duration-150 ${
+                              isActive
+                                ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                                : 'obsidian-glass-card text-zinc-200 hover:text-white'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                op.playerColor === 'w'
+                                  ? isActive
+                                    ? 'bg-[#09090B]'
+                                    : 'bg-[#F3EEE4]'
+                                  : isActive
+                                    ? 'bg-zinc-700'
+                                    : 'bg-zinc-500'
+                              }`}
+                            />
+                            <span>{op.shortName}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] font-medium text-zinc-200 tracking-tight">
-                        {topCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
-                      </span>
-                      {topMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8]">
-                          +{topMatLead}
-                        </span>
+
+                    {/* Fixed-Height Guided Golden Route & Live Win/Loss % Card */}
+                    <div className="h-[80px] px-3 py-2 rounded-2xl obsidian-glass-card flex flex-col justify-between overflow-hidden">
+                      {!openingDeviated && !openingBookCompleted ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2 h-[18px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Compass className="w-3.5 h-3.5 text-[#F2D07D] shrink-0" />
+                              <span className="text-[11px] font-bold text-white truncate">
+                                Step {openingGuideState.playerStepIndex}/{openingGuideState.totalPlayerSteps}
+                                {openingGuideState.currentStep
+                                  ? ` · ${openingGuideState.currentStep.title}`
+                                  : ''}
+                              </span>
+                            </div>
+                            {openingGuideState.currentStep && currentTurn === playerColor ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-[#EAD5A8] text-[#09090B] text-[10px] font-mono-tabular font-black shrink-0 leading-none">
+                                {openingGuideState.currentStep.san}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-mono-tabular font-bold text-[#DFC083] shrink-0">
+                                Book Reply…
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] font-medium text-zinc-200 truncate leading-tight">
+                            {openingGuideState.currentStep?.tip ?? activeOpening.tagline}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2 h-[18px]">
+                            <span className="text-[11px] font-bold text-white truncate">
+                              {openingBookCompleted ? 'Opening Complete · ' : 'Custom Path · '}
+                              <span
+                                className={
+                                  matchWinProb.canWin ? 'text-[#F2D07D]' : 'text-rose-300'
+                                }
+                              >
+                                {matchWinProb.verdict}
+                              </span>
+                            </span>
+                            {openingDeviated && (
+                              <button
+                                type="button"
+                                onClick={handleUndo}
+                                disabled={botThinking || Boolean(gameResult)}
+                                className="px-2 py-0.5 rounded-lg bg-[#EAD5A8] text-[#09090B] text-[10px] font-bold shrink-0 leading-none hover:brightness-95 active:scale-95 transition-transform"
+                              >
+                                Back to Golden
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular h-[14px]">
+                            <span className="text-zinc-300 truncate">
+                              {openingEvalLoading
+                                ? 'Evaluating custom line…'
+                                : openingRecoveryMove
+                                  ? `Golden recovery: ${openingRecoveryMove.san}`
+                                  : matchWinProb.canWin
+                                    ? 'Winning chances intact'
+                                    : 'Focus on defense'}
+                            </span>
+                          </div>
+                        </>
                       )}
+
+                      {/* Persistent Live Win / Draw / Loss % Bar (Always Visible in Opening Guide) */}
+                      <div className="space-y-1">
+                        <div className="h-[5px] w-full rounded-full overflow-hidden flex bg-black/70">
+                          <div
+                            className="h-full transition-[width] duration-200 ease-out"
+                            style={{
+                              width: `${matchWinProb.winPct}%`,
+                              background: 'linear-gradient(90deg, #DFC083 0%, #F7E5B4 100%)',
+                            }}
+                          />
+                          <div
+                            className="h-full bg-zinc-400/70 transition-[width] duration-200 ease-out"
+                            style={{ width: `${matchWinProb.drawPct}%` }}
+                          />
+                          <div
+                            className="h-full bg-rose-500/75 transition-[width] duration-200 ease-out"
+                            style={{ width: `${matchWinProb.lossPct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[9.5px] font-mono-tabular leading-none">
+                          <span className="font-bold text-[#F2D07D]">
+                            Win {matchWinProb.winPct}%
+                          </span>
+                          <span className="text-zinc-300 font-medium">
+                            Draw {matchWinProb.drawPct}%
+                          </span>
+                          <span className="font-bold text-rose-300">
+                            Loss {matchWinProb.lossPct}%
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
+                ) : (
+                  <div className="space-y-1.5 shrink-0">
+                    {/* Fixed-Height Opponent Strip */}
+                    <div className="h-[48px] flex items-center justify-between gap-2 px-3 rounded-2xl obsidian-glass-card overflow-hidden">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 h-[18px]">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              topColor === 'w' ? 'bg-[#F3EEE4] shadow-sm' : 'bg-zinc-900 ring-1 ring-black/80'
+                            }`}
+                          />
+                          <span className="text-xs font-bold text-white truncate">
+                            {gameMode === 'passplay' ? 'Player Two' : opponent.name}
+                          </span>
+                          <span className="text-xs font-mono-tabular font-medium text-zinc-300 shrink-0">
+                            {gameMode === 'passplay' ? '' : opponent.elo}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 h-[15px] overflow-hidden">
+                          <span className="text-[11px] font-medium text-zinc-200 tracking-tight truncate">
+                            {topCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
+                          </span>
+                          {topMatLead > 0 && (
+                            <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
+                              +{topMatLead}
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-                  {timeControl.minutes > 0 ? (
-                    <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold transition-colors duration-150 ${
-                        currentTurn === topColor && !gameResult
-                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-[0_4px_14px_rgba(234,213,168,0.28)]'
-                          : 'bg-black/60 text-zinc-300'
-                      }`}
-                    >
-                      {formatClock(topColor === 'w' ? whiteTime : blackTime)}
+                      {timeControl.minutes > 0 ? (
+                        <div
+                          className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold shrink-0 transition-colors duration-150 ${
+                            currentTurn === topColor && !gameResult
+                              ? 'bg-[#EAD5A8] text-[#09090B] shadow-[0_4px_14px_rgba(234,213,168,0.28)]'
+                              : 'bg-black/60 text-zinc-300'
+                          }`}
+                        >
+                          {formatClock(topColor === 'w' ? whiteTime : blackTime)}
+                        </div>
+                      ) : (
+                        <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2 shrink-0">∞</span>
+                      )}
                     </div>
-                  ) : (
-                    <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2">∞</span>
-                  )}
-                </div>
 
-                {/* Whisper-Quiet Opening Name & Coach Line */}
-                <div className="min-h-[18px] px-2 flex items-center justify-between gap-2 text-[10.5px]">
-                  <span className="font-medium text-[#DFC083] truncate">
-                    {botThinking
-                      ? `${opponent.name} is thinking…`
-                      : gameMode === 'teaching' || gameMode === 'timemachine'
-                        ? coachNote
-                        : openingName ?? coachNote}
-                  </span>
-                  {(settings.teachingEnabled || gameMode === 'teaching') && (
-                    <span className="font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
-                      {formatEvalLabel(evalCp)}
-                    </span>
-                  )}
-                </div>
+                    {/* Fixed-Height Live Win / Draw / Loss % Strip (Every Match) */}
+                    <div className="h-[34px] px-3 py-1.5 rounded-xl obsidian-glass-card flex flex-col justify-between overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 text-[10px] leading-none">
+                        <div className="flex items-center gap-1.5 font-mono-tabular shrink-0">
+                          <span className="font-bold text-[#F2D07D]">
+                            {gameMode === 'passplay' ? 'White' : 'Win'} {matchWinProb.winPct}%
+                          </span>
+                          <span className="text-zinc-500">·</span>
+                          <span className="font-medium text-zinc-300">
+                            Draw {matchWinProb.drawPct}%
+                          </span>
+                          <span className="text-zinc-500">·</span>
+                          <span className="font-bold text-rose-300">
+                            {gameMode === 'passplay' ? 'Black' : 'Loss'} {matchWinProb.lossPct}%
+                          </span>
+                        </div>
+                        <span className="font-medium text-[#DFC083] truncate text-right">
+                          {botThinking
+                            ? `${opponent.name}…`
+                            : gameMode === 'teaching' || gameMode === 'timemachine'
+                              ? coachNote
+                              : openingName ?? formatEvalLabel(evalCp)}
+                        </span>
+                      </div>
+                      <div className="h-[4px] w-full rounded-full overflow-hidden flex bg-black/75">
+                        <div
+                          className="h-full transition-[width] duration-200 ease-out"
+                          style={{
+                            width: `${matchWinProb.winPct}%`,
+                            background: 'linear-gradient(90deg, #DFC083 0%, #F7E5B4 100%)',
+                          }}
+                        />
+                        <div
+                          className="h-full bg-zinc-400/70 transition-[width] duration-200 ease-out"
+                          style={{ width: `${matchWinProb.drawPct}%` }}
+                        />
+                        <div
+                          className="h-full bg-rose-500/80 transition-[width] duration-200 ease-out"
+                          style={{ width: `${matchWinProb.lossPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Gauntlet Active Perks Bar */}
                 {gameMode === 'gauntlet' && gauntletState.perks.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                  <div className="h-[28px] shrink-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     {gauntletState.perks.includes('twin_knight') && (
                       <button
                         type="button"
@@ -1682,74 +2333,86 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Central 1:1 Luxury Marble Chessboard + Razor-Thin Vertical Evaluation Ribbon */}
-                <div className="w-full max-w-[412px] mx-auto my-auto flex items-stretch gap-2 relative">
-                  {(settings.teachingEnabled || gameMode === 'teaching' || gameMode === 'timemachine') && (
-                    <div
-                      className="w-1.5 rounded-full bg-black/80 overflow-hidden flex flex-col justify-end shrink-0 my-1"
-                      aria-label={`Position evaluation ${formatEvalLabel(evalCp)}`}
-                    >
+                {/* Central Bolted 1:1 Luxury Marble Chessboard (Locked Viewport Geometry — Zero Shift) */}
+                <div className="flex-1 min-h-0 w-full flex items-center justify-center">
+                  <div
+                    style={{
+                      width:
+                        gameMode === 'openinglab'
+                          ? 'min(100%, 408px, calc(100dvh - 294px))'
+                          : gameMode === 'gauntlet' && gauntletState.perks.length > 0
+                            ? 'min(100%, 408px, calc(100dvh - 296px))'
+                            : 'min(100%, 408px, calc(100dvh - 266px))',
+                    }}
+                    className="flex items-stretch gap-2 relative shrink-0"
+                  >
+                    {(settings.teachingEnabled ||
+                      gameMode === 'teaching' ||
+                      gameMode === 'timemachine' ||
+                      gameMode === 'openinglab') && (
                       <div
-                        className="w-full rounded-full transition-[height] duration-200 ease-out"
-                        style={{
-                          height: `${playerColor === 'w' ? whiteEvalPct : 100 - whiteEvalPct}%`,
-                          background: 'linear-gradient(180deg, #F6ECD4 0%, #DFC083 100%)',
-                        }}
+                        className="w-1.5 rounded-full bg-black/80 overflow-hidden flex flex-col justify-end shrink-0 my-1"
+                        aria-label={`Position evaluation ${formatEvalLabel(evalCp)}`}
+                      >
+                        <div
+                          className="w-full rounded-full transition-[height] duration-200 ease-out"
+                          style={{
+                            height: `${playerColor === 'w' ? whiteEvalPct : 100 - whiteEvalPct}%`,
+                            background: 'linear-gradient(180deg, #F6ECD4 0%, #DFC083 100%)',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex-1 min-w-0">
+                      <Board2D
+                        fen={fen}
+                        orientation={gameMode === 'passplay' ? 'w' : playerColor}
+                        pieceStyle={settings.pieceStyle}
+                        luxuryFinish={settings.luxuryFinish}
+                        showCoordinates={settings.showCoordinates}
+                        interactive={!gameResult && !botThinking}
+                        allowPremove={gameMode !== 'passplay' && gameMode !== 'openinglab' && !gameResult}
+                        premove={premove}
+                        onSetPremove={handleSetPremove}
+                        moveStamp={moveStamp}
+                        shakeTrigger={shakeTrigger}
+                        autoQueen={settings.autoQueen}
+                        lastMove={lastMove}
+                        hint={hint}
+                        goldenRoute={openingGuideState.goldenRoute}
+                        fogVisibleSquares={fogVisibleSquares}
+                        blindfoldStage={blindfoldStage}
+                        bountySquare={bountySquare}
+                        xrayData={xrayData}
+                        kothHighlight={gameMode === 'koth'}
+                        onMove={handlePlayerMove}
+                        onSelectSquare={handleBoardSquareSelect}
                       />
                     </div>
-                  )}
-
-                  <div className="flex-1 min-w-0">
-                    <Board2D
-                      fen={fen}
-                      orientation={gameMode === 'passplay' ? 'w' : playerColor}
-                      pieceStyle={settings.pieceStyle}
-                      luxuryFinish={settings.luxuryFinish}
-                      showCoordinates={settings.showCoordinates}
-                      interactive={!gameResult && !botThinking}
-                      allowPremove={gameMode !== 'passplay' && !gameResult}
-                      premove={premove}
-                      onSetPremove={(pm) => {
-                        premoveRef.current = pm;
-                        setPremove(pm);
-                        if (pm) triggerHaptic('premove', settings.hapticsEnabled, settings.soundEnabled);
-                      }}
-                      moveStamp={moveStamp}
-                      shakeTrigger={shakeTrigger}
-                      autoQueen={settings.autoQueen}
-                      lastMove={lastMove}
-                      hint={hint}
-                      fogVisibleSquares={fogVisibleSquares}
-                      blindfoldStage={blindfoldStage}
-                      bountySquare={bountySquare}
-                      xrayData={xrayData}
-                      kothHighlight={gameMode === 'koth'}
-                      onMove={handlePlayerMove}
-                      onSelectSquare={handleBoardSquareSelect}
-                    />
                   </div>
                 </div>
 
-                {/* Player Strip */}
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl obsidian-glass-card">
+                {/* Fixed-Height Player Strip */}
+                <div className="h-[48px] shrink-0 flex items-center justify-between gap-2 px-3 rounded-2xl obsidian-glass-card overflow-hidden">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 h-[18px]">
                       <span
-                        className={`w-2.5 h-2.5 rounded-full ${
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                           bottomColor === 'w' ? 'bg-[#F3EEE4] shadow-sm' : 'bg-zinc-900 ring-1 ring-black/80'
                         }`}
                       />
                       <span className="text-xs font-bold text-white truncate">
                         {gameMode === 'passplay' ? 'Player One' : 'You'}
                       </span>
-                      <span className="text-xs font-mono-tabular font-medium text-zinc-300">{stats.elo}</span>
+                      <span className="text-xs font-mono-tabular font-medium text-zinc-300 shrink-0">{stats.elo}</span>
                     </div>
-                    <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 min-h-[16px]">
-                      <span className="text-[11px] font-medium text-zinc-200 tracking-tight">
+                    <div className="flex items-center gap-1.5 pl-4.5 mt-0.5 h-[15px] overflow-hidden">
+                      <span className="text-[11px] font-medium text-zinc-200 tracking-tight truncate">
                         {bottomCaptured.slice(0, 8).map((p) => PIECE_UNICODE[p]).join('')}
                       </span>
                       {bottomMatLead > 0 && (
-                        <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8]">
+                        <span className="text-[10px] font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
                           +{bottomMatLead}
                         </span>
                       )}
@@ -1758,7 +2421,7 @@ export default function App() {
 
                   {timeControl.minutes > 0 ? (
                     <div
-                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold transition-colors duration-150 ${
+                      className={`px-3.5 py-1.5 rounded-xl font-mono-tabular text-sm font-bold shrink-0 transition-colors duration-150 ${
                         currentTurn === bottomColor && !gameResult
                           ? 'bg-[#EAD5A8] text-[#09090B] shadow-[0_4px_14px_rgba(234,213,168,0.28)]'
                           : 'bg-black/60 text-zinc-300'
@@ -1767,12 +2430,12 @@ export default function App() {
                       {formatClock(bottomColor === 'w' ? whiteTime : blackTime)}
                     </div>
                   ) : (
-                    <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2">∞</span>
+                    <span className="text-xs font-mono-tabular font-medium text-zinc-300 px-2 shrink-0">∞</span>
                   )}
                 </div>
 
-                {/* Compact Match Action Dock */}
-                <div className="grid grid-cols-4 gap-1.5 pt-1 pb-0.5">
+                {/* Fixed-Height Match Action Dock */}
+                <div className="grid grid-cols-4 gap-1.5 shrink-0 pb-0.5">
                   <button
                     type="button"
                     onClick={handleUndo}
@@ -1811,18 +2474,30 @@ export default function App() {
                     <span>X-Ray</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleResign}
-                    disabled={
-                      Boolean(gameResult) ||
-                      (chessRef.current.history().length === 0 && playerMovesRef.current === 0)
-                    }
-                    className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
-                  >
-                    <Flag className="w-3.5 h-3.5" />
-                    <span>Resign</span>
-                  </button>
+                  {gameMode === 'openinglab' ? (
+                    <button
+                      type="button"
+                      onClick={() => switchOpeningInGame(activeOpeningId)}
+                      disabled={botThinking}
+                      className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleResign}
+                      disabled={
+                        Boolean(gameResult) ||
+                        (chessRef.current.history().length === 0 && playerMovesRef.current === 0)
+                      }
+                      className="h-11 rounded-xl obsidian-glass-card text-[11px] font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] disabled:opacity-35 flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Resign</span>
+                    </button>
+                  )}
                 </div>
               </main>
             </motion.div>
@@ -2166,13 +2841,15 @@ export default function App() {
               >
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.16em] font-black text-zinc-300">
-                    {gameMode === 'gauntlet' &&
-                    gameResult.result === 'win' &&
-                    gauntletState.stage >= gauntletState.totalStages
-                      ? 'Gauntlet Conquered'
-                      : gameMode === 'ranked'
-                        ? 'Brain-Matched Complete'
-                        : 'Match Complete'}
+                    {gameMode === 'openinglab'
+                      ? `Opening Practice · ${activeOpening.name}`
+                      : gameMode === 'gauntlet' &&
+                          gameResult.result === 'win' &&
+                          gauntletState.stage >= gauntletState.totalStages
+                        ? 'Gauntlet Conquered'
+                        : gameMode === 'ranked'
+                          ? 'Brain-Matched Complete'
+                          : 'Match Complete'}
                   </p>
                   <h3 className="font-display text-3xl font-black text-white mt-1">
                     {gameResult.result === 'win'
@@ -2186,48 +2863,62 @@ export default function App() {
 
                 <div className="grid grid-cols-2 gap-2 py-3">
                   <div>
-                    <p className="text-[11px] font-extrabold text-zinc-300">Rating</p>
+                    <p className="text-[11px] font-extrabold text-zinc-300">
+                      {gameMode === 'openinglab' ? 'Mode' : 'Rating'}
+                    </p>
                     <p className="text-base font-mono-tabular font-black text-white">
-                      {stats.elo}{' '}
-                      {gameResult.eloDelta !== 0 && (
-                        <span className="text-xs font-extrabold text-zinc-300">
-                          ({gameResult.eloDelta >= 0 ? `+${gameResult.eloDelta}` : gameResult.eloDelta})
-                        </span>
+                      {gameMode === 'openinglab' ? (
+                        <span className="text-[#EAD5A8]">Learning</span>
+                      ) : (
+                        <>
+                          {stats.elo}{' '}
+                          {gameResult.eloDelta !== 0 && (
+                            <span className="text-xs font-extrabold text-zinc-300">
+                              ({gameResult.eloDelta >= 0 ? `+${gameResult.eloDelta}` : gameResult.eloDelta})
+                            </span>
+                          )}
+                        </>
                       )}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] font-extrabold text-zinc-300">Accuracy</p>
                     <p className="text-base font-mono-tabular font-black text-white">
-                      {gameResult.record.accuracy}%
+                      {gameResult.analysisPending ? '…' : `${gameResult.record.accuracy}%`}
                     </p>
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  {gameResult.result === 'win' && nextMasterOpponent && gameMode !== 'passplay' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        startNewMatch({
-                          mode: gameMode === 'ranked' ? 'ranked' : 'casual',
-                          opponent: nextMasterOpponent,
-                          timeControl,
-                          playerColor,
-                        })
-                      }
-                      className="w-full h-11 rounded-2xl platinum-cta text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
-                    >
-                      <span>Challenge {nextMasterOpponent.name} ({nextMasterOpponent.elo})</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  )}
+                  {gameResult.result === 'win' &&
+                    nextMasterOpponent &&
+                    gameMode !== 'passplay' &&
+                    gameMode !== 'openinglab' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startNewMatch({
+                            mode: gameMode === 'ranked' ? 'ranked' : 'casual',
+                            opponent: nextMasterOpponent,
+                            timeControl,
+                            playerColor,
+                          })
+                        }
+                        className="w-full h-11 rounded-2xl platinum-cta text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-95 active:scale-[0.985] transition-transform transition-all duration-150"
+                      >
+                        <span>Challenge {nextMasterOpponent.name} ({nextMasterOpponent.elo})</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    )}
 
                   <button
                     type="button"
                     onClick={() => setAnalyzingState({ match: gameResult.record })}
                     className={`w-full h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.985] transition-transform transition-all duration-150 ${
-                      gameResult.result === 'win' && nextMasterOpponent && gameMode !== 'passplay'
+                      gameResult.result === 'win' &&
+                      nextMasterOpponent &&
+                      gameMode !== 'passplay' &&
+                      gameMode !== 'openinglab'
                         ? 'obsidian-cta'
                         : 'platinum-cta hover:brightness-95'
                     }`}
@@ -2245,12 +2936,13 @@ export default function App() {
                           timeControl,
                           playerColor,
                           initialFen: lastCustomInitialFenRef.current,
+                          openingId: gameMode === 'openinglab' ? activeOpeningId : undefined,
                         })
                       }
                       className="h-10 rounded-xl bg-black/60 text-xs font-bold text-white hover:bg-[#EAD5A8] hover:text-[#09090B] flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform transition-colors duration-150"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Rematch</span>
+                      <span>{gameMode === 'openinglab' ? 'Practice Again' : 'Rematch'}</span>
                     </button>
                     <button
                       type="button"

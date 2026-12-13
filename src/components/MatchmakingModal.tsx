@@ -10,8 +10,10 @@ import {
   Crown,
   Zap,
   Sparkles,
+  Compass,
 } from 'lucide-react';
 import { BOT_OPPONENTS, TIME_CONTROLS, matchOpponentByElo } from '../data/opponents';
+import { OPENING_GUIDE_LINES, getOpeningById } from '../data/openings';
 import { TIME_MACHINE_SCENARIOS } from '../data/puzzles';
 import { findPlayerRescuePosition } from '../engine/chessAI';
 import {
@@ -40,10 +42,11 @@ interface MatchmakingModalProps {
     playerColor: PieceColor;
     initialFen?: string;
     briefing?: string;
+    openingId?: string;
   }) => void;
 }
 
-type ArenaPillar = 'ranked' | 'gauntlet' | 'timemachine' | 'casual' | 'chaos';
+type ArenaPillar = 'ranked' | 'openinglab' | 'gauntlet' | 'timemachine' | 'casual' | 'chaos';
 type ChaosVariant = 'koth' | 'threecheck' | 'fog' | 'passplay';
 
 export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
@@ -58,6 +61,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
   onStartMatch,
 }) => {
   const [pillar, setPillar] = useState<ArenaPillar>('ranked');
+  const [selectedOpeningId, setSelectedOpeningId] = useState<string>(OPENING_GUIDE_LINES[0].id);
   const [chaosVariant, setChaosVariant] = useState<ChaosVariant>('koth');
   const [guidedCoach, setGuidedCoach] = useState(false);
   const [selectedBotId, setSelectedBotId] = useState<string>(BOT_OPPONENTS[2].id);
@@ -88,6 +92,27 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
 
   const handleLaunch = () => {
     const resolvedColor = resolveColor();
+
+    if (pillar === 'openinglab') {
+      const opening = getOpeningById(selectedOpeningId);
+      const untimedTc = TIME_CONTROLS.find((t) => t.minutes === 0) ?? {
+        id: 'untimed-learning',
+        label: 'Learning',
+        category: 'Untimed' as const,
+        minutes: 0,
+        increment: 0,
+      };
+      const coachBot = BOT_OPPONENTS.find((b) => b.elo >= 1200 && b.elo <= 1550) ?? BOT_OPPONENTS[2];
+      onStartMatch({
+        mode: 'openinglab',
+        opponent: coachBot,
+        timeControl: untimedTc,
+        playerColor: opening.playerColor,
+        openingId: opening.id,
+        briefing: `${opening.name} — Follow the golden dotted route or branch off to inspect live win %.`,
+      });
+      return;
+    }
 
     if (pillar === 'ranked') {
       const matched = matchOpponentByElo(playerElo);
@@ -174,6 +199,12 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'ranked', label: 'Ranked Duel', sub: 'Brain-matched ELO & streaks', icon: Brain },
+    {
+      id: 'openinglab',
+      label: 'Opening Guide',
+      sub: 'Learning only · Golden dotted route & win %',
+      icon: Compass,
+    },
     { id: 'gauntlet', label: 'Gauntlet Run', sub: '5-stage roguelite climb', icon: Flame },
     {
       id: 'timemachine',
@@ -286,6 +317,59 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
               </div>
             </div>
 
+            {/* Opening Guide Repertoire Picker (Learning Only) */}
+            {pillar === 'openinglab' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300">
+                    Choose Opening Path
+                  </p>
+                  <span className="text-[10.5px] font-medium text-[#E5C98B]">
+                    Untimed · Switch anytime in-game
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {OPENING_GUIDE_LINES.map((op) => {
+                    const active = selectedOpeningId === op.id;
+                    return (
+                      <button
+                        key={op.id}
+                        type="button"
+                        onClick={() => setSelectedOpeningId(op.id)}
+                        className={`p-2.5 rounded-xl text-left active:scale-[0.98] transition-transform transition-colors duration-150 ${
+                          active
+                            ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                            : 'luxury-card text-white hover:bg-black/75'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold truncate">{op.shortName}</span>
+                          <span
+                            className={`text-[9.5px] font-mono-tabular font-bold uppercase px-1.5 py-0.5 rounded-md ${
+                              active
+                                ? 'bg-black/15 text-[#09090B]'
+                                : op.playerColor === 'w'
+                                  ? 'bg-white/15 text-[#F6F1E5]'
+                                  : 'bg-black/65 text-[#DFC083]'
+                            }`}
+                          >
+                            {op.playerColor === 'w' ? 'White' : 'Black'}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-[10px] font-medium mt-1 line-clamp-2 leading-snug ${
+                            active ? 'text-zinc-800' : 'text-zinc-300'
+                          }`}
+                        >
+                          {op.tagline}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Special Variants Sub-Grid */}
             {pillar === 'chaos' && (
               <div className="grid grid-cols-2 gap-2">
@@ -375,108 +459,112 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
               </div>
             )}
 
-            {/* Timer Mode & Adjustable Durations */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300">
-                  Time Control
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setUseCustomTime((v) => !v)}
-                  className="text-xs text-[#E5C98B] font-bold underline underline-offset-4"
-                >
-                  {useCustomTime ? 'Use Presets' : 'Custom Duration'}
-                </button>
-              </div>
+            {/* Timer Mode & Adjustable Durations (hidden in untimed Opening Guide) */}
+            {pillar !== 'openinglab' && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300">
+                    Time Control
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomTime((v) => !v)}
+                    className="text-xs text-[#E5C98B] font-bold underline underline-offset-4"
+                  >
+                    {useCustomTime ? 'Use Presets' : 'Custom Duration'}
+                  </button>
+                </div>
 
-              {!useCustomTime ? (
-                <div className="grid grid-cols-3 gap-1.5">
-                  {TIME_CONTROLS.map((tc) => {
-                    const active = selectedTimeId === tc.id;
-                    return (
+                {!useCustomTime ? (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {TIME_CONTROLS.map((tc) => {
+                      const active = selectedTimeId === tc.id;
+                      return (
+                        <button
+                          key={tc.id}
+                          type="button"
+                          onClick={() => setSelectedTimeId(tc.id)}
+                          className={`py-2 px-2 rounded-xl text-center active:scale-[0.97] transition-transform transition-colors duration-150 ${
+                            active
+                              ? 'bg-[#EAD5A8] text-[#09090B] font-bold shadow-md'
+                              : 'luxury-card text-white hover:bg-black/75 font-medium'
+                          }`}
+                        >
+                          <span className="block text-xs font-mono-tabular font-bold">{tc.label}</span>
+                          <span className={`block text-[10px] font-medium ${active ? 'text-zinc-800' : 'text-zinc-300'}`}>
+                            {tc.category}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="luxury-card rounded-2xl p-3.5 space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-zinc-300 font-medium">Minutes per side</span>
+                        <span className="font-mono-tabular text-[#E5C98B] font-bold">{customMinutes} min</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={60}
+                        value={customMinutes}
+                        onChange={(e) => setCustomMinutes(Number(e.target.value))}
+                        className="w-full accent-[#DFC083]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-zinc-300 font-medium">Increment per move</span>
+                        <span className="font-mono-tabular text-[#E5C98B] font-bold">+{customIncrement} sec</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={30}
+                        value={customIncrement}
+                        onChange={(e) => setCustomIncrement(Number(e.target.value))}
+                        className="w-full accent-[#DFC083]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Side Preference */}
+            {!(pillar === 'chaos' && chaosVariant === 'passplay') &&
+              pillar !== 'timemachine' &&
+              pillar !== 'openinglab' && (
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300 mb-2">
+                    Play As
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'w', label: 'White' },
+                        { id: 'random', label: 'Random' },
+                        { id: 'b', label: 'Black' },
+                      ] as const
+                    ).map((s) => (
                       <button
-                        key={tc.id}
+                        key={s.id}
                         type="button"
-                        onClick={() => setSelectedTimeId(tc.id)}
-                        className={`py-2 px-2 rounded-xl text-center active:scale-[0.97] transition-transform transition-colors duration-150 ${
-                          active
-                            ? 'bg-[#EAD5A8] text-[#09090B] font-bold shadow-md'
-                            : 'luxury-card text-white hover:bg-black/75 font-medium'
+                        onClick={() => setColorPref(s.id)}
+                        className={`py-2.5 rounded-xl text-xs font-bold active:scale-[0.97] transition-transform transition-colors duration-150 ${
+                          colorPref === s.id
+                            ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
+                            : 'luxury-card text-white hover:bg-black/75'
                         }`}
                       >
-                        <span className="block text-xs font-mono-tabular font-bold">{tc.label}</span>
-                        <span className={`block text-[10px] font-medium ${active ? 'text-zinc-800' : 'text-zinc-300'}`}>
-                          {tc.category}
-                        </span>
+                        {s.label}
                       </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="luxury-card rounded-2xl p-3.5 space-y-3">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-zinc-300 font-medium">Minutes per side</span>
-                      <span className="font-mono-tabular text-[#E5C98B] font-bold">{customMinutes} min</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={60}
-                      value={customMinutes}
-                      onChange={(e) => setCustomMinutes(Number(e.target.value))}
-                      className="w-full accent-[#DFC083]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-zinc-300 font-medium">Increment per move</span>
-                      <span className="font-mono-tabular text-[#E5C98B] font-bold">+{customIncrement} sec</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={30}
-                      value={customIncrement}
-                      onChange={(e) => setCustomIncrement(Number(e.target.value))}
-                      className="w-full accent-[#DFC083]"
-                    />
+                    ))}
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* Side Preference */}
-            {!(pillar === 'chaos' && chaosVariant === 'passplay') && pillar !== 'timemachine' && (
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300 mb-2">
-                  Play As
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'w', label: 'White' },
-                      { id: 'random', label: 'Random' },
-                      { id: 'b', label: 'Black' },
-                    ] as const
-                  ).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => setColorPref(s.id)}
-                      className={`py-2.5 rounded-xl text-xs font-bold active:scale-[0.97] transition-transform transition-colors duration-150 ${
-                        colorPref === s.id
-                          ? 'bg-[#EAD5A8] text-[#09090B] shadow-md'
-                          : 'luxury-card text-white hover:bg-black/75'
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </>
         )}
       </div>
@@ -491,13 +579,15 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
           >
             {pillar === 'ranked'
               ? 'Play Ranked Match'
-              : pillar === 'gauntlet'
-                ? 'Begin Gauntlet Run'
-                : pillar === 'timemachine'
-                  ? 'Launch Time-Machine'
-                  : pillar === 'chaos'
-                    ? `Play ${chaosOptions.find((o) => o.id === chaosVariant)?.label ?? 'Variant'}`
-                    : 'Start Master Duel'}
+              : pillar === 'openinglab'
+                ? `Learn ${getOpeningById(selectedOpeningId).name}`
+                : pillar === 'gauntlet'
+                  ? 'Begin Gauntlet Run'
+                  : pillar === 'timemachine'
+                    ? 'Launch Time-Machine'
+                    : pillar === 'chaos'
+                      ? `Play ${chaosOptions.find((o) => o.id === chaosVariant)?.label ?? 'Variant'}`
+                      : 'Start Master Duel'}
           </button>
         </div>
       )}

@@ -3,6 +3,7 @@ import { Chess, Square } from 'chess.js';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BlindfoldStage,
+  GoldenRouteStep,
   HintInfo,
   LuxuryFinishId,
   MoveStamp,
@@ -25,6 +26,7 @@ interface Board2DProps {
   autoQueen?: boolean;
   lastMove?: { from: string; to: string; captured?: PieceType; capturedColor?: PieceColor } | null;
   hint?: HintInfo | null;
+  goldenRoute?: GoldenRouteStep[];
   highlightSquares?: string[];
   fogVisibleSquares?: Set<string> | null;
   blindfoldStage?: BlindfoldStage;
@@ -44,6 +46,7 @@ interface Board2DProps {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 const EMPTY_HIGHLIGHTS: string[] = [];
+const EMPTY_GOLDEN_ROUTE: GoldenRouteStep[] = [];
 
 function sqToCoords(sq: string, orientation: PieceColor): { x: number; y: number } {
   const fileIdx = FILES.indexOf(sq[0]);
@@ -72,6 +75,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
   autoQueen = false,
   lastMove = null,
   hint = null,
+  goldenRoute = EMPTY_GOLDEN_ROUTE,
   highlightSquares = EMPTY_HIGHLIGHTS,
   fogVisibleSquares = null,
   blindfoldStage = 'normal',
@@ -96,7 +100,6 @@ const Board2DInner: React.FC<Board2DProps> = ({
   } | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
   const [hoverSquare, setHoverSquare] = useState<string | null>(null);
-  const [isShaking, setIsShaking] = useState(false);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const dragLayerRef = useRef<HTMLDivElement | null>(null);
@@ -144,13 +147,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
     dragSessionRef.current = null;
   }, [fen]);
 
-  // Trigger subtle damped board micro-shake on checkmate / brilliancy
-  useEffect(() => {
-    if (!shakeTrigger) return;
-    setIsShaking(true);
-    const id = window.setTimeout(() => setIsShaking(false), 260);
-    return () => clearTimeout(id);
-  }, [shakeTrigger]);
+  // Keep shakeTrigger prop accepted for API compatibility without moving the board
+  void shakeTrigger;
 
   const orderedRows = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
   const orderedCols = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
@@ -397,44 +395,77 @@ const Board2DInner: React.FC<Board2DProps> = ({
     };
   }, [hint, orientation]);
 
-  const getSquareStyle = useCallback(
-    (r: number, c: number, isLight: boolean): React.CSSProperties => {
-      const seedAngle = 116 + ((r * 17 + c * 31) % 34);
-      const crossAngle = 36 + ((r * 23 + c * 11) % 28);
-      const spotX = 20 + ((r * 29 + c * 19) % 58);
-      const spotY = 18 + ((r * 13 + c * 37) % 60);
-
-      if (isLight) {
-        return {
-          backgroundColor: finishSpec.boardLightHex[0],
-          backgroundImage: [
-            `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.48) 0%, transparent 66%)`,
-            `linear-gradient(${seedAngle}deg, transparent 22%, ${finishSpec.lightVeinRgba} 24.5%, transparent 28%)`,
-            `linear-gradient(${crossAngle}deg, transparent 58%, ${finishSpec.lightVeinRgba} 60.5%, transparent 63.5%)`,
-            `linear-gradient(175deg, ${finishSpec.boardLightHex[0]} 0%, ${finishSpec.boardLightHex[1]} 100%)`,
-          ].join(', '),
-        };
-      }
-
+  const goldenRouteCoords = useMemo(() => {
+    if (!goldenRoute || goldenRoute.length === 0) return [];
+    return goldenRoute.map((step) => {
+      const from = sqToCoords(step.from, orientation);
+      const to = sqToCoords(step.to, orientation);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      // Pull endpoints slightly inward so the dotted path terminates neatly at the golden beacon
+      const startPad = 2.6;
+      const endPad = step.isPrimary ? 3.2 : 2.6;
+      const sx = from.x + (dx / dist) * startPad;
+      const sy = from.y + (dy / dist) * startPad;
+      const ex = to.x - (dx / dist) * endPad;
+      const ey = to.y - (dy / dist) * endPad;
       return {
-        backgroundColor: finishSpec.boardDarkHex[1],
-        backgroundImage: [
-          `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.065) 0%, transparent 60%)`,
-          `linear-gradient(${seedAngle}deg, transparent 29%, ${finishSpec.darkVeinRgba} 32%, transparent 35.5%)`,
-          `linear-gradient(${crossAngle}deg, transparent 62%, ${finishSpec.darkVeinRgba} 64.5%, transparent 67.5%)`,
-          `linear-gradient(175deg, ${finishSpec.boardDarkHex[0]} 0%, ${finishSpec.boardDarkHex[1]} 100%)`,
-        ].join(', '),
+        ...step,
+        from,
+        to,
+        sx,
+        sy,
+        ex,
+        ey,
       };
-    },
-    [finishSpec]
-  );
+    });
+  }, [goldenRoute, orientation]);
+
+  const primaryGoldenStep = goldenRoute.find((s) => s.isPrimary) ?? null;
+
+  const squareStyles = useMemo(() => {
+    const styles: React.CSSProperties[][] = [];
+    for (let r = 0; r < 8; r++) {
+      const row: React.CSSProperties[] = [];
+      for (let c = 0; c < 8; c++) {
+        const isLight = (r + c) % 2 === 0;
+        const seedAngle = 116 + ((r * 17 + c * 31) % 34);
+        const crossAngle = 36 + ((r * 23 + c * 11) % 28);
+        const spotX = 20 + ((r * 29 + c * 19) % 58);
+        const spotY = 18 + ((r * 13 + c * 37) % 60);
+
+        if (isLight) {
+          row.push({
+            backgroundColor: finishSpec.boardLightHex[0],
+            backgroundImage: [
+              `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.48) 0%, transparent 66%)`,
+              `linear-gradient(${seedAngle}deg, transparent 22%, ${finishSpec.lightVeinRgba} 24.5%, transparent 28%)`,
+              `linear-gradient(${crossAngle}deg, transparent 58%, ${finishSpec.lightVeinRgba} 60.5%, transparent 63.5%)`,
+              `linear-gradient(175deg, ${finishSpec.boardLightHex[0]} 0%, ${finishSpec.boardLightHex[1]} 100%)`,
+            ].join(', '),
+          });
+        } else {
+          row.push({
+            backgroundColor: finishSpec.boardDarkHex[1],
+            backgroundImage: [
+              `radial-gradient(ellipse at ${spotX}% ${spotY}%, rgba(255,255,255,0.065) 0%, transparent 60%)`,
+              `linear-gradient(${seedAngle}deg, transparent 29%, ${finishSpec.darkVeinRgba} 32%, transparent 35.5%)`,
+              `linear-gradient(${crossAngle}deg, transparent 62%, ${finishSpec.darkVeinRgba} 64.5%, transparent 67.5%)`,
+              `linear-gradient(175deg, ${finishSpec.boardDarkHex[0]} 0%, ${finishSpec.boardDarkHex[1]} 100%)`,
+            ].join(', '),
+          });
+        }
+      }
+      styles.push(row);
+    }
+    return styles;
+  }, [finishSpec]);
 
   return (
     <div
-      style={{ background: finishSpec.frameGradient }}
-      className={`relative w-full aspect-square p-[8px] rounded-[20px] marble-frame select-none touch-none ${
-        isShaking ? 'animate-board-shake' : ''
-      }`}
+      style={{ background: finishSpec.frameGradient, contain: 'layout style' }}
+      className="relative w-full aspect-square p-[8px] rounded-[20px] marble-frame select-none touch-none overscroll-none"
     >
       {/* Recessed Museum Plinth Playing Field */}
       <div
@@ -443,7 +474,10 @@ const Board2DInner: React.FC<Board2DProps> = ({
         }}
         className="relative w-full h-full rounded-[12px] overflow-hidden bg-black/90"
       >
-        <div ref={gridRef} className="grid grid-cols-8 grid-rows-8 w-full h-full">
+        <div
+          ref={gridRef}
+          className="grid grid-cols-[repeat(8,minmax(0,1fr))] grid-rows-[repeat(8,minmax(0,1fr))] w-full h-full"
+        >
           {orderedRows.map((r, visualRowIdx) =>
             orderedCols.map((c, visualColIdx) => {
               const sqName = `${FILES[c]}${RANKS[r]}`;
@@ -463,6 +497,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   (activeDrag.isPremoveDrag ? sqName !== activeDrag.from : isLegal)
               );
               const isHintSquare = hint?.from === sqName || hint?.to === sqName;
+              const isGoldenOrigin = primaryGoldenStep?.from === sqName;
+              const isGoldenTarget = primaryGoldenStep?.to === sqName;
               const isCustomHighlight = highlightSquares.includes(sqName);
               const isFogged = Boolean(fogVisibleSquares && !fogVisibleSquares.has(sqName));
               const isBounty = bountySquare === sqName && !isFogged;
@@ -491,8 +527,8 @@ const Board2DInner: React.FC<Board2DProps> = ({
                   }
                   onKeyDown={(e) => handleSquareKeyDown(e, sqName, piece?.color)}
                   aria-label={`Square ${sqName}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}`}
-                  style={getSquareStyle(r, c, isLight)}
-                  className={`relative w-full h-full flex items-center justify-center touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D8B979] ${
+                  style={squareStyles[r][c]}
+                  className={`relative w-full h-full min-w-0 min-h-0 flex items-center justify-center touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D8B979] ${
                     isLight
                       ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                       : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]'
@@ -543,6 +579,29 @@ const Board2DInner: React.FC<Board2DProps> = ({
                       style={{
                         border: '2px solid rgba(224, 188, 114, 0.92)',
                         background: isLight ? 'rgba(208, 168, 92, 0.16)' : 'rgba(224, 188, 114, 0.14)',
+                      }}
+                    />
+                  )}
+
+                  {/* Opening Guide Golden Origin & Target Glow */}
+                  {isGoldenOrigin && (
+                    <div
+                      className="absolute inset-[3px] rounded-[5px] pointer-events-none"
+                      style={{
+                        border: '1.5px dashed rgba(242, 208, 125, 0.9)',
+                        background: isLight ? 'rgba(230, 188, 96, 0.18)' : 'rgba(242, 208, 125, 0.16)',
+                      }}
+                    />
+                  )}
+                  {isGoldenTarget && (
+                    <div
+                      className="absolute inset-[3px] rounded-[5px] pointer-events-none"
+                      style={{
+                        border: '1.5px dashed rgba(247, 224, 158, 0.96)',
+                        background: isLight
+                          ? 'radial-gradient(circle, rgba(235, 192, 92, 0.34) 0%, rgba(235, 192, 92, 0.08) 78%)'
+                          : 'radial-gradient(circle, rgba(245, 210, 126, 0.32) 0%, rgba(245, 210, 126, 0.08) 78%)',
+                        boxShadow: 'inset 0 0 10px rgba(242, 208, 125, 0.32)',
                       }}
                     />
                   )}
@@ -647,32 +706,46 @@ const Board2DInner: React.FC<Board2DProps> = ({
                     />
                   )}
 
-                  {/* Active Piece with Persistent Key & Smooth Glide Arrival */}
+                  {/* Active Piece — Animate ONLY the arriving piece with GPU spring; stationary pieces stay zero-overhead */}
                   {piece && !isFogged && blindfoldStage !== 'hidden' && (
-                    <motion.div
-                      key={`${sqName}-${piece.color}${piece.type}`}
-                      initial={
-                        isLastTo && moveDelta
-                          ? { x: `${moveDelta.dx}%`, y: `${moveDelta.dy}%`, scale: 1.07 }
-                          : false
-                      }
-                      animate={{
-                        x: '0%',
-                        y: '0%',
-                        scale: isSelected ? 1.08 : 1,
-                        opacity: isBeingDragged ? 0.22 : 1,
-                      }}
-                      transition={{ type: 'spring', stiffness: 620, damping: 38, mass: 0.48 }}
-                      className="relative z-10 w-[86%] h-[86%] pointer-events-none gpu-layer"
-                    >
-                      <ChessPiece2D
-                        type={piece.type}
-                        color={piece.color}
-                        styleId={pieceStyle}
-                        luxuryFinish={luxuryFinish}
-                        blindfoldDots={blindfoldStage === 'dots'}
-                      />
-                    </motion.div>
+                    isLastTo && moveDelta ? (
+                      <motion.div
+                        key={`glide-${sqName}-${piece.color}${piece.type}-${fen}`}
+                        initial={{ x: `${moveDelta.dx}%`, y: `${moveDelta.dy}%`, scale: 1.05 }}
+                        animate={{
+                          x: '0%',
+                          y: '0%',
+                          scale: isSelected ? 1.07 : 1,
+                          opacity: isBeingDragged ? 0.22 : 1,
+                        }}
+                        transition={{ type: 'spring', stiffness: 700, damping: 44, mass: 0.42 }}
+                        className="relative z-10 w-[86%] h-[86%] pointer-events-none gpu-layer"
+                      >
+                        <ChessPiece2D
+                          type={piece.type}
+                          color={piece.color}
+                          styleId={pieceStyle}
+                          luxuryFinish={luxuryFinish}
+                          blindfoldDots={blindfoldStage === 'dots'}
+                        />
+                      </motion.div>
+                    ) : (
+                      <div
+                        className="relative z-10 w-[86%] h-[86%] pointer-events-none transition-transform duration-100 ease-out"
+                        style={{
+                          transform: isSelected ? 'scale(1.07) translateZ(0)' : 'scale(1) translateZ(0)',
+                          opacity: isBeingDragged ? 0.22 : 1,
+                        }}
+                      >
+                        <ChessPiece2D
+                          type={piece.type}
+                          color={piece.color}
+                          styleId={pieceStyle}
+                          luxuryFinish={luxuryFinish}
+                          blindfoldDots={blindfoldStage === 'dots'}
+                        />
+                      </div>
+                    )
                   )}
 
                   {/* Live Move Stamp Callout (!!, !, ?!, ?, ??) */}
@@ -771,6 +844,121 @@ const Board2DInner: React.FC<Board2DProps> = ({
               blindfoldDots={blindfoldStage === 'dots'}
             />
           </div>
+        )}
+
+        {/* Opening Guide Golden Dotted Route Overlay */}
+        {goldenRouteCoords.length > 0 && (
+          <svg
+            viewBox="0 0 100 100"
+            className="absolute inset-0 w-full h-full pointer-events-none z-25"
+          >
+            <defs>
+              <marker
+                id="golden-route-arrow"
+                markerWidth="4.4"
+                markerHeight="4.4"
+                refX="2.5"
+                refY="2.2"
+                orient="auto"
+              >
+                <polygon
+                  points="0 0.2, 4.4 2.2, 0 4.2"
+                  fill="#F6DC96"
+                  stroke="#1B150A"
+                  strokeWidth="0.35"
+                />
+              </marker>
+              <filter id="golden-route-glow" x="-20%" y="-20%" width="140%" height="140%">
+                <feDropShadow dx="0" dy="0.4" stdDeviation="0.9" floodColor="#F2C864" floodOpacity="0.72" />
+              </filter>
+            </defs>
+
+            {/* Render future preview steps first, then active primary golden dotted path on top */}
+            {goldenRouteCoords
+              .slice()
+              .sort((a, b) => Number(a.isPrimary) - Number(b.isPrimary))
+              .map((step) => (
+                <g key={`route-${step.stepNumber}-${step.from}-${step.to}`}>
+                  {/* Subtle dark underlay for legibility on Carrara Ivory light squares */}
+                  <line
+                    x1={step.sx}
+                    y1={step.sy}
+                    x2={step.ex}
+                    y2={step.ey}
+                    stroke="#141009"
+                    strokeWidth={step.isPrimary ? '2.55' : '1.45'}
+                    strokeDasharray={step.isPrimary ? '2.2 1.8' : '1.4 2.0'}
+                    strokeLinecap="round"
+                    opacity={step.isPrimary ? '0.68' : '0.32'}
+                  />
+                  {/* Luminous Champagne-Gold Dotted Route */}
+                  <line
+                    x1={step.sx}
+                    y1={step.sy}
+                    x2={step.ex}
+                    y2={step.ey}
+                    stroke={step.isPrimary ? '#F6DC96' : '#DFC083'}
+                    strokeWidth={step.isPrimary ? '1.45' : '0.9'}
+                    strokeDasharray={step.isPrimary ? '2.2 1.8' : '1.4 2.0'}
+                    strokeLinecap="round"
+                    opacity={step.isPrimary ? '0.98' : '0.52'}
+                    className={step.isPrimary ? 'golden-route-dash' : undefined}
+                    filter={step.isPrimary ? 'url(#golden-route-glow)' : undefined}
+                    markerEnd={step.isPrimary ? 'url(#golden-route-arrow)' : undefined}
+                  />
+
+                  {step.isPrimary ? (
+                    <>
+                      {/* Origin Gold Ring */}
+                      <circle
+                        cx={step.from.x}
+                        cy={step.from.y}
+                        r="2.1"
+                        fill="none"
+                        stroke="#F6DC96"
+                        strokeWidth="0.75"
+                        opacity="0.9"
+                      />
+                      {/* Destination Beacon Dot */}
+                      <circle
+                        cx={step.to.x}
+                        cy={step.to.y}
+                        r="2.4"
+                        fill="#141009"
+                        fillOpacity="0.65"
+                        stroke="#F6DC96"
+                        strokeWidth="0.8"
+                      />
+                      <circle cx={step.to.x} cy={step.to.y} r="1.05" fill="#FBE8B2" />
+                    </>
+                  ) : (
+                    <>
+                      {/* Future Planned Step Number Marker */}
+                      <circle
+                        cx={step.to.x}
+                        cy={step.to.y}
+                        r="2.3"
+                        fill="#14110C"
+                        fillOpacity="0.82"
+                        stroke="#DFC083"
+                        strokeWidth="0.55"
+                        strokeDasharray="1.1 0.8"
+                      />
+                      <text
+                        x={step.to.x}
+                        y={step.to.y + 0.85}
+                        textAnchor="middle"
+                        fontSize="2.55"
+                        fontWeight="800"
+                        fill="#F3DBA0"
+                      >
+                        {step.stepNumber}
+                      </text>
+                    </>
+                  )}
+                </g>
+              ))}
+          </svg>
         )}
 
         {/* Computer Hint / Analysis Tapered Champagne-Gold Vector Arrow */}

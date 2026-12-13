@@ -180,6 +180,19 @@
   backface-visibility: hidden;
 }
 
+@keyframes goldenRouteFlow {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -12;
+  }
+}
+
+.golden-route-dash {
+  animation: goldenRouteFlow 1.05s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

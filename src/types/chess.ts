@@ -5,6 +5,7 @@ export type GameMode =
   | 'ranked'
   | 'casual'
   | 'teaching'
+  | 'openinglab'
   | 'passplay'
   | 'gauntlet'
   | 'fog'
@@ -31,6 +32,42 @@ export interface MoveStamp {
   square: string;
   badge: '!!' | '!' | '?!' | '?' | '??';
   label: string;
+}
+
+export interface GoldenRouteStep {
+  from: string;
+  to: string;
+  stepNumber: number;
+  san: string;
+  isPrimary: boolean;
+}
+
+export interface WinProbability {
+  winPct: number;
+  drawPct: number;
+  lossPct: number;
+  canWin: boolean;
+  verdict: string;
+  evalCp: number;
+}
+
+export interface OpeningGuideStep {
+  san: string;
+  from: string;
+  to: string;
+  title: string;
+  tip: string;
+}
+
+export interface OpeningGuideLine {
+  id: string;
+  name: string;
+  shortName: string;
+  family: 'Classical' | 'Gambit' | 'Solid' | 'Sharp' | 'Hypermodern';
+  playerColor: PieceColor;
+  tagline: string;
+  description: string;
+  steps: OpeningGuideStep[];
 }
 
 export type GauntletPerkId =

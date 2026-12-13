@@ -1,4 +1,3 @@
-import { Chess, Square } from 'chess.js';
 import {
   AnalyzedMove,
   BrainProfile,
@@ -6,7 +5,6 @@ import {
   PieceColor,
   PieceType,
 } from '../types/chess';
-import { analyzeFullGame } from '../engine/chessAI';
 
 export type GamePhaseKey = 'opening' | 'middlegame' | 'endgame';
 
@@ -116,13 +114,6 @@ function getPhaseFromPly(ply: number): GamePhaseKey {
 }
 
 function getPieceForMove(mv: AnalyzedMove): PieceType {
-  try {
-    const c = new Chess(mv.fenBefore);
-    const p = c.get(mv.from as Square);
-    if (p) return p.type;
-  } catch {
-    // Fallback to SAN inspection
-  }
   const ch = mv.san[0];
   if (ch === 'N') return 'n';
   if (ch === 'B') return 'b';
@@ -164,12 +155,8 @@ export function analyzePlayerWeaknesses(
   const weakPositions: WeakPositionDrill[] = [];
 
   for (const m of matches.slice(0, 20)) {
-    const analysis =
-      m.analysis && m.analysis.length > 0
-        ? m.analysis
-        : m.pgn
-          ? analyzeFullGame(m.pgn, m.playerColor).moves
-          : [];
+    // Only inspect pre-analyzed matches so render memos stay < 1ms and never block victory transitions
+    const analysis = m.analysis && m.analysis.length > 0 ? m.analysis : [];
 
     for (const mv of analysis) {
       if (mv.color !== m.playerColor) continue;
