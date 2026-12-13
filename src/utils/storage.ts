@@ -1,8 +1,9 @@
-import { AppSettings, MatchRecord, PlayerStats } from '../types/chess';
+import { AppSettings, MatchRecord, PlayerStats, SavedGameRecord } from '../types/chess';
 
 const STATS_KEY = 'obsidian_chess_stats_v1';
 const SETTINGS_KEY = 'obsidian_chess_settings_v1';
 const MATCHES_KEY = 'obsidian_chess_matches_v1';
+const SAVED_GAMES_KEY = 'obsidian_chess_saved_games_v1';
 
 export function getLocalDateKey(d: Date = new Date()): string {
   const y = d.getFullYear();
@@ -149,6 +150,24 @@ export function saveMatches(matches: MatchRecord[]): void {
   }
 }
 
+export function loadSavedGames(): SavedGameRecord[] {
+  try {
+    const raw = localStorage.getItem(SAVED_GAMES_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedGames(games: SavedGameRecord[]): void {
+  try {
+    localStorage.setItem(SAVED_GAMES_KEY, JSON.stringify(games.slice(0, 20)));
+  } catch {
+    // Storage quota guard
+  }
+}
+
 export function calculateEloDelta(
   playerElo: number,
   opponentElo: number,
@@ -160,8 +179,13 @@ export function calculateEloDelta(
   return Math.round(kFactor * (score - expected));
 }
 
-export function resetAllOfflineData(): { stats: PlayerStats; matches: MatchRecord[] } {
+export function resetAllOfflineData(): {
+  stats: PlayerStats;
+  matches: MatchRecord[];
+  savedGames: SavedGameRecord[];
+} {
   saveStats(DEFAULT_STATS);
   saveMatches([]);
-  return { stats: DEFAULT_STATS, matches: [] };
+  saveSavedGames([]);
+  return { stats: DEFAULT_STATS, matches: [], savedGames: [] };
 }

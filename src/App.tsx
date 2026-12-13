@@ -19,6 +19,8 @@ import {
   RotateCcw,
   ChevronRight,
   Compass,
+  Bookmark,
+  Play,
 } from 'lucide-react';
 import {
   AnalyzedMove,
@@ -39,6 +41,7 @@ import {
   PieceType,
   PlayerStats,
   PremoveSpec,
+  SavedGameRecord,
   TimeControl,
   WinProbability,
 } from './types/chess';
@@ -68,10 +71,12 @@ import {
   computeDailyStreak,
   getLocalDateKey,
   loadMatches,
+  loadSavedGames,
   loadSettings,
   loadStats,
   resetAllOfflineData,
   saveMatches,
+  saveSavedGames,
   saveSettings,
   saveStats,
 } from './utils/storage';
@@ -175,6 +180,8 @@ export default function App() {
   const [stats, setStats] = useState<PlayerStats>(() => loadStats());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [matches, setMatches] = useState<MatchRecord[]>(() => loadMatches());
+  const [savedGames, setSavedGames] = useState<SavedGameRecord[]>(() => loadSavedGames());
+  const activeSavedGameIdRef = useRef<string | null>(null);
 
   const [view, setView] = useState<AppView>('dashboard');
   const [arenaReturnView, setArenaReturnView] = useState<'dashboard' | 'play'>('dashboard');
@@ -461,6 +468,17 @@ export default function App() {
         analysisPending: shouldRunWorkerAnalysis,
       });
       triggerHaptic(result === 'win' ? 'win' : 'check', settings.hapticsEnabled, settings.soundEnabled);
+
+      // Remove completed game from Saved Games if it was resumed or saved earlier
+      if (activeSavedGameIdRef.current) {
+        const completedSavedId = activeSavedGameIdRef.current;
+        activeSavedGameIdRef.current = null;
+        setSavedGames((prev) => {
+          const next = prev.filter((g) => g.id !== completedSavedId);
+          saveSavedGames(next);
+          return next;
+        });
+      }
 
       // Gauntlet progression
       if (gameMode === 'gauntlet' && gauntletState.active && result === 'win') {
@@ -1126,6 +1144,7 @@ export default function App() {
         botTimeoutRef.current = null;
       }
       gameIdRef.current += 1;
+      activeSavedGameIdRef.current = null;
       playerMovesRef.current = 0;
       threeChecksRef.current = { w: 0, b: 0 };
       setThreeChecks({ w: 0, b: 0 });
@@ -1702,6 +1721,193 @@ export default function App() {
     return computeWinProbability(evalCp, gameMode === 'passplay' ? 'w' : playerColor);
   }, [evalCp, gameMode, gameResult, openingWinProb, playerColor]);
 
+  const handleSaveCurrentGame = useCallback(() => {
+    if (gameResult) return;
+    const c = chessRef.current;
+    const currentFen = c.fen();
+    const currentPgn = c.pgn();
+    const movesCount = Math.max(c.history().length, plyCounter);
+
+    const modeTitle =
+      gameMode === 'openinglab'
+        ? `Opening · ${activeOpening.shortName}`
+        : gameMode === 'passplay'
+          ? 'Local 2-Player Match'
+          : gameMode === 'gauntlet'
+            ? `Gauntlet Stg ${gauntletState.stage}/${gauntletState.totalStages} · ${opponent.name}`
+            : `vs ${opponent.name} (${opponent.elo})`;
+
+    const slotId = activeSavedGameIdRef.current ?? `saved-${Date.now()}`;
+    activeSavedGameIdRef.current = slotId;
+
+    const record: SavedGameRecord = {
+      id: slotId,
+      savedAtIso: new Date().toISOString(),
+      title: modeTitle,
+      mode: gameMode,
+      fen: currentFen,
+      pgn: currentPgn,
+      playerColor,
+      opponent,
+      timeControl,
+      whiteTime,
+      blackTime,
+      movesCount,
+      winPct: matchWinProb.winPct,
+      drawPct: matchWinProb.drawPct,
+      lossPct: matchWinProb.lossPct,
+      openingId: gameMode === 'openinglab' ? activeOpeningIdRef.current : undefined,
+      gauntletState: gameMode === 'gauntlet' ? gauntletState : undefined,
+      threeChecks: gameMode === 'threecheck' ? { ...threeChecksRef.current } : undefined,
+      bountySquare: gameMode === 'bounty' ? bountySquareRef.current : undefined,
+      bountyClaimed: gameMode === 'bounty' ? bountyClaimedRef.current : undefined,
+      initialFen: lastCustomInitialFenRef.current,
+    };
+
+    setSavedGames((prev) => {
+      const next = [record, ...prev.filter((g) => g.id !== slotId)].slice(0, 20);
+      saveSavedGames(next);
+      return next;
+    });
+    triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+    triggerBanner('Game Saved · Resume anytime from Dashboard or Analytics');
+  }, [
+    activeOpening.shortName,
+    blackTime,
+    gameMode,
+    gameResult,
+    gauntletState,
+    matchWinProb.drawPct,
+    matchWinProb.lossPct,
+    matchWinProb.winPct,
+    opponent,
+    playerColor,
+    plyCounter,
+    settings.hapticsEnabled,
+    settings.soundEnabled,
+    timeControl,
+    triggerBanner,
+    whiteTime,
+  ]);
+
+  const handleResumeSavedGame = useCallback(
+    (saved: SavedGameRecord) => {
+      if (botTimeoutRef.current) {
+        clearTimeout(botTimeoutRef.current);
+        botTimeoutRef.current = null;
+      }
+      gameIdRef.current += 1;
+      activeSavedGameIdRef.current = saved.id;
+
+      const chess = new Chess();
+      let restored = false;
+      if (saved.pgn && saved.pgn.trim().length > 0) {
+        try {
+          chess.loadPgn(saved.pgn);
+          if (chess.fen() === saved.fen) {
+            restored = true;
+          }
+        } catch {
+          restored = false;
+        }
+      }
+      if (!restored) {
+        try {
+          chess.load(saved.fen);
+        } catch {
+          // fallback to starting position if corrupted
+        }
+      }
+
+      chessRef.current = chess;
+      const hist = chess.history({ verbose: true });
+      const prevLast = hist[hist.length - 1];
+      const restoredEval = evaluateBoard(chess);
+
+      lastCustomInitialFenRef.current = saved.initialFen;
+      endgameBossRef.current = null;
+      playerMovesRef.current = Math.ceil(Math.max(hist.length, saved.movesCount) / 2);
+
+      const tcChecks = saved.threeChecks ?? { w: 0, b: 0 };
+      threeChecksRef.current = tcChecks;
+      setThreeChecks(tcChecks);
+
+      bountySquareRef.current = saved.bountySquare ?? null;
+      setBountySquare(saved.bountySquare ?? null);
+      bountyClaimedRef.current = Boolean(saved.bountyClaimed);
+      setBountyClaimed(Boolean(saved.bountyClaimed));
+
+      setGauntletState(saved.gauntletState ?? DEFAULT_GAUNTLET);
+      setGauntletDraftOptions(null);
+      setTwinKnightArmed(false);
+
+      setGameMode(saved.mode);
+      setOpponent(saved.opponent);
+      setTimeControl(saved.timeControl);
+      setPlayerColor(saved.playerColor);
+      setWhiteTime(saved.whiteTime);
+      setBlackTime(saved.blackTime);
+      setFen(chess.fen());
+      setPlyCounter(Math.max(hist.length, saved.movesCount));
+      setLastMove(
+        prevLast
+          ? {
+              from: prevLast.from,
+              to: prevLast.to,
+              captured: prevLast.captured,
+              capturedColor: prevLast.captured ? (prevLast.color === 'w' ? 'b' : 'w') : undefined,
+            }
+          : null
+      );
+      setHint(null);
+      setGameResult(null);
+      setBotThinking(false);
+      premoveRef.current = null;
+      setPremove(null);
+      setMoveStamp(null);
+      setEvalCp(restoredEval);
+      setOpeningName(detectOpeningName(chess.history()));
+      setAnalyzingState(null);
+
+      if (saved.mode === 'openinglab') {
+        const opSpec = getOpeningById(saved.openingId ?? activeOpeningIdRef.current);
+        activeOpeningIdRef.current = opSpec.id;
+        setActiveOpeningId(opSpec.id);
+        const histSan = chess.history();
+        const onBook = doesHistoryMatchOpeningPrefix(histSan, opSpec);
+        openingDeviatedRef.current = !onBook;
+        setOpeningDeviated(!onBook);
+        setOpeningBookCompleted(onBook && histSan.length >= opSpec.steps.length);
+        setOpeningRecoveryMove(null);
+        setOpeningWinProb(computeWinProbability(restoredEval, saved.playerColor));
+        if (!onBook || histSan.length >= opSpec.steps.length) {
+          requestOpeningEval(chess.fen(), saved.playerColor, gameIdRef.current);
+        }
+      }
+
+      setCoachNote(`Resumed: ${saved.title}`);
+      setView('play');
+      triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+      triggerBanner(`Resumed · ${saved.title}`);
+    },
+    [requestOpeningEval, settings.hapticsEnabled, settings.soundEnabled, triggerBanner]
+  );
+
+  const handleDeleteSavedGame = useCallback(
+    (id: string) => {
+      if (activeSavedGameIdRef.current === id) {
+        activeSavedGameIdRef.current = null;
+      }
+      setSavedGames((prev) => {
+        const next = prev.filter((g) => g.id !== id);
+        saveSavedGames(next);
+        return next;
+      });
+      triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+    },
+    [settings.hapticsEnabled, settings.soundEnabled]
+  );
+
   const handleSetPremove = useCallback(
     (pm: PremoveSpec | null) => {
       premoveRef.current = pm;
@@ -1915,6 +2121,48 @@ export default function App() {
                   )}
                 </div>
 
+                {savedGames.length > 0 && (
+                  <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl obsidian-glass-card">
+                    <button
+                      type="button"
+                      onClick={() => handleResumeSavedGame(savedGames[0])}
+                      className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 group"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-[9.5px] uppercase tracking-[0.16em] text-[#EAD5A8] font-black flex items-center gap-1">
+                          <Bookmark className="w-3 h-3" />
+                          <span>
+                            Saved Match{savedGames.length > 1 ? ` (${savedGames.length})` : ''}
+                          </span>
+                        </span>
+                        <span className="block text-xs font-black text-white truncate mt-0.5">
+                          {savedGames[0].title}
+                        </span>
+                        <span className="block text-[10px] font-mono-tabular font-bold text-zinc-300 mt-0.5">
+                          Move {Math.max(1, Math.ceil(savedGames[0].movesCount / 2))} ·{' '}
+                          <span className="text-[#F5DE9F]">Win {savedGames[0].winPct}%</span>
+                        </span>
+                      </div>
+                      <span className="px-3 py-1.5 rounded-xl bg-[#EAD5A8] text-[#09090B] text-[11px] font-black flex items-center gap-1 shrink-0 group-hover:brightness-95 active:scale-95 transition-transform duration-150">
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>Resume</span>
+                      </span>
+                    </button>
+                    {savedGames.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+                          setView('stats');
+                        }}
+                        className="px-2 py-1.5 rounded-lg bg-black/55 text-[10.5px] font-black text-zinc-200 hover:text-white shrink-0"
+                      >
+                        All
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -2029,17 +2277,30 @@ export default function App() {
                                               : 'Computer'}
                 </span>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
-                    setArenaReturnView('play');
-                    setView('arena');
-                  }}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold hover:brightness-95 active:scale-95 transition-transform transition-all duration-150 whitespace-nowrap shrink-0"
-                >
-                  New
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!gameResult && (
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrentGame}
+                      aria-label="Save current game"
+                      className="px-2.5 py-1.5 rounded-xl bg-black/55 text-[#EAD5A8] hover:bg-[#EAD5A8] hover:text-[#09090B] text-xs font-bold flex items-center gap-1 active:scale-95 transition-transform transition-colors duration-150 whitespace-nowrap shrink-0"
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>Save</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+                      setArenaReturnView('play');
+                      setView('arena');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#EAD5A8] text-[#09090B] text-xs font-bold hover:brightness-95 active:scale-95 transition-transform transition-all duration-150 whitespace-nowrap shrink-0"
+                  >
+                    New
+                  </button>
+                </div>
               </header>
 
               {/* Brilliancy / Special Mode Toast */}
@@ -2682,9 +2943,12 @@ export default function App() {
                 weaknessReport={weaknessReport}
                 chessDNA={chessDNA}
                 matches={matches}
+                savedGames={savedGames}
                 pieceStyle={settings.pieceStyle}
                 luxuryFinish={settings.luxuryFinish}
                 onAnalyzeMatch={(match, initialPly) => setAnalyzingState({ match, initialPly })}
+                onResumeSavedGame={handleResumeSavedGame}
+                onDeleteSavedGame={handleDeleteSavedGame}
                 onStartSpecialTeaching={(lessonId) => {
                   triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
                   setLearnFocus({
@@ -2738,8 +3002,10 @@ export default function App() {
                 onUpdateSettings={updateSettings}
                 onResetAllData={() => {
                   const clean = resetAllOfflineData();
+                  activeSavedGameIdRef.current = null;
                   setStats(clean.stats);
                   setMatches(clean.matches);
+                  setSavedGames(clean.savedGames);
                 }}
                 onBack={() => setView('dashboard')}
               />

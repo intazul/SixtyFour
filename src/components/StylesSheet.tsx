@@ -60,14 +60,14 @@ export const StylesSheet: React.FC<StylesSheetProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-5">
-        {/* Skill-Locked Luxury Finishes */}
+        {/* Luxury Finishes */}
         <div className="space-y-2.5">
           <div>
             <h3 className="text-xs font-black uppercase tracking-[0.14em] text-white">
-              Skill-Locked Luxury Finishes
+              Luxury Finishes
             </h3>
             <p className="text-[11px] font-extrabold text-zinc-300 mt-0.5">
-              Earned strictly offline by rating, puzzles, and Gauntlet mastery
+              All bespoke marble, alloy, quartz, and mirror finishes unlocked
             </p>
           </div>
 

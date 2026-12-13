@@ -188,6 +188,30 @@ export interface MatchRecord {
   analysis?: AnalyzedMove[];
 }
 
+export interface SavedGameRecord {
+  id: string;
+  savedAtIso: string;
+  title: string;
+  mode: GameMode;
+  fen: string;
+  pgn: string;
+  playerColor: PieceColor;
+  opponent: BotOpponent;
+  timeControl: TimeControl;
+  whiteTime: number;
+  blackTime: number;
+  movesCount: number;
+  winPct: number;
+  drawPct: number;
+  lossPct: number;
+  openingId?: string;
+  gauntletState?: GauntletState;
+  threeChecks?: { w: number; b: number };
+  bountySquare?: string | null;
+  bountyClaimed?: boolean;
+  initialFen?: string;
+}
+
 export interface PlayerStats {
   elo: number;
   peakElo: number;
