@@ -44,8 +44,9 @@ import { Board2D } from './Board2D';
 import { ChessPiece2D } from './ChessPieces2D';
 import { triggerHaptic } from '../utils/haptics';
 import { getLocalDateKey } from '../utils/storage';
+import { BlunderDeckItem } from '../utils/progression';
 
-export type LearnSubTab = 'survival' | 'rush' | 'weakness' | 'modules' | 'daily';
+export type LearnSubTab = 'survival' | 'rush' | 'blunders' | 'weakness' | 'modules' | 'daily';
 
 export interface LearnInitialFocus {
   tab: LearnSubTab;
@@ -72,6 +73,8 @@ interface LearnViewProps {
   completedTraps?: string[];
   completedEndgameBosses?: string[];
   visualizationSolved?: number;
+  blunderDeck?: BlunderDeckItem[];
+  clearedBlunderKeys?: string[];
   weaknessReport: WeaknessReport;
   initialFocus?: LearnInitialFocus | null;
   onPuzzleResult: (solved: boolean, puzzleRating: number) => void;
@@ -82,6 +85,7 @@ interface LearnViewProps {
   onMasterclassCompleted: (studyId: string) => void;
   onTrapCompleted?: (trapId: string) => void;
   onVisualizationSolved?: () => void;
+  onBlunderCleared?: (key: string) => void;
   onStartEndgameBoss?: (boss: EndgameBossTrial) => void;
   onBack: () => void;
 }
@@ -112,6 +116,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
   completedTraps = [],
   completedEndgameBosses = [],
   visualizationSolved = 0,
+  blunderDeck = [],
+  clearedBlunderKeys = [],
   weaknessReport,
   initialFocus,
   onPuzzleResult,
@@ -122,11 +128,15 @@ export const LearnView: React.FC<LearnViewProps> = ({
   onMasterclassCompleted,
   onTrapCompleted,
   onVisualizationSolved,
+  onBlunderCleared,
   onStartEndgameBoss,
   onBack,
 }) => {
   const [subTab, setSubTab] = useState<LearnSubTab>(initialFocus?.tab ?? 'survival');
   const [pathSection, setPathSection] = useState<'lessons' | 'puzzles' | 'masters'>('lessons');
+  const [blunderIdx, setBlunderIdx] = useState(0);
+  const [blunderStatus, setBlunderStatus] = useState<'playing' | 'wrong' | 'solved'>('playing');
+  const [blunderShowHint, setBlunderShowHint] = useState(false);
   const [levelFilter, setLevelFilter] = useState<'All' | SkillLevel>('All');
 
   // Grandmaster study state
@@ -1341,12 +1351,13 @@ export const LearnView: React.FC<LearnViewProps> = ({
           </button>
         </div>
 
-        {/* Streamlined 4-Tab Academy Navigation with Champagne-Gold Pill */}
-        <div className="grid grid-cols-4 gap-1 p-1 bg-black/55 rounded-xl relative">
+        {/* Streamlined 5-Tab Academy Navigation with Champagne-Gold Pill */}
+        <div className="grid grid-cols-5 gap-1 p-1 bg-black/55 rounded-xl relative">
           {(
             [
               { id: 'survival', label: 'Survival', Icon: Puzzle },
               { id: 'rush', label: 'Rush', Icon: Zap },
+              { id: 'blunders', label: 'Deck', Icon: ShieldAlert },
               { id: 'weakness', label: 'Coach', Icon: Target },
               { id: 'modules', label: 'Path', Icon: Compass },
             ] as const
@@ -2302,6 +2313,163 @@ export const LearnView: React.FC<LearnViewProps> = ({
             )}
           </motion.div>
         )}
+
+        {/* MY BLUNDER DECK — Spaced Repetition From Your Own Games */}
+        {subTab === 'blunders' && (() => {
+          const clearedSet = new Set(clearedBlunderKeys);
+          const pending = blunderDeck.filter((b) => !clearedSet.has(b.key));
+          const activeList = pending.length > 0 ? pending : blunderDeck;
+          const activeItem = activeList.length > 0 ? activeList[blunderIdx % activeList.length] : null;
+          const isCleared = activeItem ? clearedSet.has(activeItem.key) : false;
+
+          const handleBlunderMove = (from: string, to: string): boolean => {
+            if (!activeItem || blunderStatus === 'solved') return false;
+            try {
+              const chess = new Chess(activeItem.fenBefore);
+              const mv = chess.move({ from, to, promotion: 'q' });
+              if (!mv) return false;
+              const matchBest =
+                mv.san === activeItem.betterSan ||
+                (mv.from === activeItem.betterFrom && mv.to === activeItem.betterTo);
+              if (matchBest) {
+                setBlunderStatus('solved');
+                triggerHaptic('brilliancy', hapticsEnabled, soundEnabled);
+                onBlunderCleared?.(activeItem.key);
+                return true;
+              }
+              setBlunderStatus('wrong');
+              triggerHaptic('error', hapticsEnabled, soundEnabled);
+              return false;
+            } catch {
+              return false;
+            }
+          };
+
+          return (
+            <motion.div
+              key="blunders"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4, transition: { duration: 0.09 } }}
+              transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-3 gpu-layer"
+            >
+              <div className="luxury-card rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] uppercase tracking-[0.14em] text-[#EAD5A8] font-black block">
+                    My Blunder Deck
+                  </span>
+                  <h3 className="text-sm font-black text-white mt-0.5">
+                    Turn Real Mistakes Into Instincts
+                  </h3>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="block text-sm font-mono-tabular font-black text-[#F5DE9F]">
+                    {clearedSet.size}/{blunderDeck.length}
+                  </span>
+                  <span className="block text-[9.5px] font-bold text-zinc-400">Cleared</span>
+                </div>
+              </div>
+
+              {!activeItem ? (
+                <div className="luxury-card rounded-2xl p-6 text-center space-y-2">
+                  <ShieldAlert className="w-6 h-6 text-[#EAD5A8] mx-auto" />
+                  <p className="text-xs font-black text-white">Your Blunder Deck is clean</p>
+                  <p className="text-[11px] font-medium text-zinc-300 leading-relaxed">
+                    Every Mistake and Blunder from your finished matches automatically turns into an interactive flashcard here.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="luxury-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-black text-white block truncate">
+                        Move {activeItem.moveNumber} vs {activeItem.opponentName} ({activeItem.opponentElo})
+                      </span>
+                      <span className="text-[10.5px] font-bold text-zinc-300">
+                        You played <strong className="text-rose-400">{activeItem.mistakeSan}</strong> ({activeItem.quality})
+                        {isCleared ? ' · Mastered ✓' : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlunderIdx((i) => i + 1);
+                        setBlunderStatus('playing');
+                        setBlunderShowHint(false);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-black/55 text-[11px] font-bold text-[#EAD5A8] hover:text-white shrink-0"
+                    >
+                      Next →
+                    </button>
+                  </div>
+
+                  <div className="w-full max-w-[380px] mx-auto">
+                    <Board2D
+                      fen={activeItem.fenBefore}
+                      orientation={activeItem.playerColor}
+                      pieceStyle={pieceStyle}
+                      luxuryFinish={luxuryFinish}
+                      showCoordinates={showCoordinates}
+                      interactive={blunderStatus !== 'solved'}
+                      hint={
+                        blunderShowHint
+                          ? {
+                              from: activeItem.betterFrom,
+                              to: activeItem.betterTo,
+                              san: activeItem.betterSan,
+                              evalCp: 0,
+                              reason: activeItem.comment,
+                            }
+                          : null
+                      }
+                      onMove={handleBlunderMove}
+                    />
+                  </div>
+
+                  <div className="luxury-card rounded-2xl p-3.5 space-y-2">
+                    {blunderStatus === 'solved' ? (
+                      <>
+                        <p className="text-xs font-black text-[#F5DE9F]">
+                          Solved · {activeItem.betterSan} was the stronger move
+                        </p>
+                        <p className="text-[11px] font-medium text-zinc-200 leading-relaxed">
+                          {activeItem.comment}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBlunderIdx((i) => i + 1);
+                            setBlunderStatus('playing');
+                            setBlunderShowHint(false);
+                          }}
+                          className="w-full h-10 rounded-xl platinum-cta text-xs font-black"
+                        >
+                          Next Blunder Card
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold text-zinc-200">
+                          {blunderStatus === 'wrong'
+                            ? 'Not the engine best — try another move or reveal hint.'
+                            : `Find the stronger reply instead of ${activeItem.mistakeSan}.`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setBlunderShowHint(true)}
+                          className="px-3 py-1.5 rounded-xl bg-black/55 text-[11px] font-bold text-[#EAD5A8] shrink-0"
+                        >
+                          Hint
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </motion.div>
+          );
+        })()}
 
         {/* DAILY OFFLINE CHECKUP */}
         {subTab === 'daily' && (

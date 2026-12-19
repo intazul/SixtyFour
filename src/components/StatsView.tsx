@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   Bookmark,
   BookOpen,
   ChevronDown,
@@ -8,9 +9,11 @@ import {
   History,
   Play,
   Sparkles,
+  Star,
   Swords,
   Target,
   Trash2,
+  Trophy,
 } from 'lucide-react';
 import {
   BrainProfile,
@@ -25,6 +28,8 @@ import {
 import { TRAINING_MODULES } from '../data/training';
 import { GRANDMASTER_STUDIES } from '../data/grandmasters';
 import { BOT_OPPONENTS } from '../data/opponents';
+import { OPENING_GUIDE_LINES } from '../data/openings';
+import { PRESTIGE_MEDALS } from '../utils/progression';
 import { WeaknessReport } from '../utils/weaknessAnalysis';
 import { Board2D } from './Board2D';
 import { ChessPiece2D } from './ChessPieces2D';
@@ -767,6 +772,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
         {/* 6. SECONDARY CAREER METRICS */}
         <div className="grid grid-cols-2 gap-2.5">
           <div className="luxury-card rounded-2xl p-3.5">
+            <p className="text-xs font-extrabold text-zinc-300">Cup & Bullet Ladder</p>
+            <p className="text-xl font-mono-tabular font-black text-[#F5DE9F] mt-1">
+              {stats.cupWins ?? 0}{' '}
+              <span className="text-xs font-extrabold text-zinc-300">
+                {(stats.cupWins ?? 0) === 1 ? 'Cup' : 'Cups'}
+              </span>
+            </p>
+            <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular font-extrabold">
+              Ladder Best: {stats.bulletLadderBest ?? 0} wins
+            </p>
+          </div>
+          <div className="luxury-card rounded-2xl p-3.5">
             <p className="text-xs font-extrabold text-zinc-300">Rush & Gauntlet</p>
             <p className="text-xl font-mono-tabular font-black text-white mt-1">
               {stats.rushBestScore ?? 0}{' '}
@@ -778,18 +795,93 @@ export const StatsView: React.FC<StatsViewProps> = ({
               {stats.gauntletWins ?? 0} Gauntlet Cleared
             </p>
           </div>
-          <div className="luxury-card rounded-2xl p-3.5">
+          <div className="luxury-card rounded-2xl p-3.5 col-span-2">
             <p className="text-xs font-extrabold text-zinc-300">Academy & Puzzles</p>
             <p className="text-xl font-mono-tabular font-black text-white mt-1">
               {stats.completedLessons.length + masterclassesDone}
               <span className="text-xs font-extrabold text-zinc-300">
                 /{totalDrills + GRANDMASTER_STUDIES.length}
               </span>
+              <span className="text-xs font-extrabold text-[#EAD5A8] ml-2">
+                {stats.puzzlesSolved} Puzzles · {(stats.clearedBlunderKeys ?? []).length} Blunders Cleared
+              </span>
             </p>
-            <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular font-extrabold">
-              {stats.puzzlesSolved} Solved · {(stats.completedEndgameBosses ?? []).length} Bosses ·{' '}
-              {(stats.completedTraps ?? []).length} Traps
-            </p>
+          </div>
+        </div>
+
+        {/* 6B. PRESTIGE MEDALS CABINET */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-0.5">
+            <h3 className="text-xs font-black uppercase tracking-[0.12em] text-white flex items-center gap-1.5">
+              <Award className="w-3.5 h-3.5 text-[#EAD5A8]" />
+              <span>Prestige Medals</span>
+            </h3>
+            <span className="text-[11px] font-mono-tabular font-extrabold text-zinc-300">
+              {(stats.medals ?? []).length}/{PRESTIGE_MEDALS.length} unlocked
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {PRESTIGE_MEDALS.map((medal) => {
+              const earned = (stats.medals ?? []).includes(medal.id);
+              return (
+                <div
+                  key={medal.id}
+                  className={`luxury-card rounded-2xl p-3 space-y-1 ${earned ? '' : 'opacity-60'}`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Trophy
+                      className={`w-3.5 h-3.5 shrink-0 ${earned ? 'text-[#F5DE9F]' : 'text-zinc-500'}`}
+                    />
+                    <span className="text-xs font-black text-white truncate">{medal.title}</span>
+                  </div>
+                  <p className="text-[10.5px] font-medium text-zinc-300 leading-snug">
+                    {earned ? medal.subtitle : medal.howToEarn}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 6C. OPENING REPERTOIRE MASTERY STARS */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-0.5">
+            <h3 className="text-xs font-black uppercase tracking-[0.12em] text-white flex items-center gap-1.5">
+              <Star className="w-3.5 h-3.5 text-[#F5DE9F] fill-[#F5DE9F]" />
+              <span>Opening Repertoire Stars</span>
+            </h3>
+            <span className="text-[11px] font-mono-tabular font-extrabold text-zinc-300">
+              {OPENING_GUIDE_LINES.reduce((s, o) => s + (stats.openingMastery?.[o.id]?.stars ?? 0), 0)}/
+              {OPENING_GUIDE_LINES.length * 3}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {OPENING_GUIDE_LINES.map((op) => {
+              const entry = stats.openingMastery?.[op.id];
+              const stars = entry?.stars ?? 0;
+              return (
+                <div key={op.id} className="luxury-card rounded-2xl p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-black text-white truncate">{op.shortName}</span>
+                    <span className="flex items-center gap-0.5 shrink-0">
+                      {[1, 2, 3].map((n) => (
+                        <Star
+                          key={n}
+                          className={`w-2.5 h-2.5 ${
+                            n <= stars ? 'fill-[#F5DE9F] text-[#F5DE9F]' : 'text-zinc-600'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                  <p className="text-[10px] font-bold text-zinc-300">
+                    {op.playerColor === 'w' ? 'White' : 'Black'}
+                    {entry?.wins ? ` · ${entry.wins}W` : ''}
+                    {entry?.bestAccuracy ? ` · ${entry.bestAccuracy}%` : ''}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </div>
 

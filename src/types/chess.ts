@@ -16,7 +16,9 @@ export type GameMode =
   | 'threecheck'
   | 'asymmetric'
   | 'shadowclone'
-  | 'endgameboss';
+  | 'endgameboss'
+  | 'cup'
+  | 'ladder';
 
 export type SkillLevel = 'Beginner' | 'Intermediate' | 'Advanced' | 'Pro';
 export type LuxuryFinishId = 'obsidian' | 'titanium' | 'quartz' | 'chrome';
@@ -89,6 +91,31 @@ export interface GauntletState {
   totalStages: number;
   perks: GauntletPerkId[];
   opponentIds: string[];
+}
+
+export type MedalId =
+  | 'giant_slayer'
+  | 'comeback_king'
+  | 'flawless'
+  | 'iron_clock'
+  | 'streak_5'
+  | 'cup_champion'
+  | 'opening_sage'
+  | 'blunder_hunter';
+
+export interface OpeningMasteryEntry {
+  stars: number; // 0..3
+  completedBook: boolean;
+  wins: number;
+  bestAccuracy: number;
+}
+
+export interface KnockoutCupState {
+  active: boolean;
+  round: 1 | 2 | 3; // 1 = QF, 2 = SF, 3 = Final
+  opponentIds: string[];
+  bracketNames: string[];
+  defeatedCount: number;
 }
 
 export interface TimeControl {
@@ -243,6 +270,11 @@ export interface PlayerStats {
   peakAxes?: Record<string, number>;
   yesterdaySnapshotDate?: string;
   yesterdayAxes?: Record<string, number>;
+  cupWins?: number;
+  bulletLadderBest?: number;
+  medals?: MedalId[];
+  openingMastery?: Record<string, OpeningMasteryEntry>;
+  clearedBlunderKeys?: string[];
 }
 
 export interface AppSettings {

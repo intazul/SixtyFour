@@ -39,6 +39,7 @@ interface Board2DProps {
   onSetPremove?: (pm: PremoveSpec | null) => void;
   moveStamp?: MoveStamp | null;
   shakeTrigger?: number;
+  tensionMode?: 'none' | 'clock' | 'check' | 'brilliancy' | 'win';
   onMove: (from: string, to: string, promotion?: PieceType) => boolean;
   onSelectSquare?: (sq: string | null) => void;
 }
@@ -88,6 +89,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
   onSetPremove,
   moveStamp = null,
   shakeTrigger = 0,
+  tensionMode = 'none',
   onMove,
   onSelectSquare,
 }) => {
@@ -100,6 +102,9 @@ const Board2DInner: React.FC<Board2DProps> = ({
   } | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
   const [hoverSquare, setHoverSquare] = useState<string | null>(null);
+  const [userArrows, setUserArrows] = useState<{ from: string; to: string }[]>([]);
+  const [userCircles, setUserCircles] = useState<string[]>([]);
+  const annotationStartRef = useRef<string | null>(null);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const dragLayerRef = useRef<HTMLDivElement | null>(null);
@@ -138,12 +143,15 @@ const Board2DInner: React.FC<Board2DProps> = ({
     return map;
   }, [chess, selectedSquare]);
 
-  // Clear local selection cleanly when FEN changes
+  // Clear local selection & annotations cleanly when FEN changes
   useEffect(() => {
     setSelectedSquare(null);
     setPremoveOrigin(null);
     setActiveDrag(null);
     setHoverSquare(null);
+    setUserArrows([]);
+    setUserCircles([]);
+    annotationStartRef.current = null;
     dragSessionRef.current = null;
   }, [fen]);
 
@@ -203,7 +211,16 @@ const Board2DInner: React.FC<Board2DProps> = ({
     sqName: string,
     piece: { type: PieceType; color: PieceColor } | null
   ) => {
+    // Right-click (or Shift+click) begins tactical gold annotation arrow / square mark
+    if (e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey)) {
+      annotationStartRef.current = sqName;
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    // Clear manual annotations on normal left-click play
+    if (userArrows.length > 0) setUserArrows([]);
+    if (userCircles.length > 0) setUserCircles([]);
 
     if (allowEmptySquareTap) {
       setSelectedSquare(sqName);
@@ -462,11 +479,66 @@ const Board2DInner: React.FC<Board2DProps> = ({
     return styles;
   }, [finishSpec]);
 
+  const silkTrailCoords = useMemo(() => {
+    if (!lastMove) return null;
+    const from = sqToCoords(lastMove.from, orientation);
+    const to = sqToCoords(lastMove.to, orientation);
+    if (from.x === to.x && from.y === to.y) return null;
+    return { from, to };
+  }, [lastMove, orientation]);
+
+  const userArrowCoords = useMemo(() => {
+    return userArrows.map((a) => ({
+      ...a,
+      fromPt: sqToCoords(a.from, orientation),
+      toPt: sqToCoords(a.to, orientation),
+    }));
+  }, [userArrows, orientation]);
+
+  const handleSquarePointerUp = (e: React.PointerEvent<HTMLButtonElement>, sqName: string) => {
+    if (!annotationStartRef.current) return;
+    const startSq = annotationStartRef.current;
+    annotationStartRef.current = null;
+    if (e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey)) {
+      if (startSq === sqName) {
+        setUserCircles((prev) =>
+          prev.includes(sqName) ? prev.filter((s) => s !== sqName) : [...prev, sqName]
+        );
+      } else {
+        setUserArrows((prev) => {
+          const exists = prev.some((a) => a.from === startSq && a.to === sqName);
+          if (exists) return prev.filter((a) => !(a.from === startSq && a.to === sqName));
+          return [...prev, { from: startSq, to: sqName }];
+        });
+      }
+    }
+  };
+
   return (
     <div
       style={{ background: finishSpec.frameGradient, contain: 'layout style' }}
       className="relative w-full aspect-square p-[8px] rounded-[20px] marble-frame select-none touch-none overscroll-none"
+      onContextMenu={(e) => e.preventDefault()}
     >
+      {/* Ambient Tension / Check / Spotlight Edge Glow (zero layout shift) */}
+      {tensionMode !== 'none' && (
+        <div
+          aria-hidden="true"
+          className={`absolute -inset-[2px] rounded-[22px] pointer-events-none ${
+            tensionMode === 'clock' || tensionMode === 'check' ? 'tension-edge-pulse' : ''
+          }`}
+          style={{
+            boxShadow:
+              tensionMode === 'clock'
+                ? '0 0 26px 3px rgba(245, 158, 11, 0.5), inset 0 0 18px rgba(245, 158, 11, 0.35)'
+                : tensionMode === 'check'
+                  ? '0 0 24px 2px rgba(239, 68, 68, 0.45), inset 0 0 14px rgba(239, 68, 68, 0.25)'
+                  : tensionMode === 'win' || tensionMode === 'brilliancy'
+                    ? '0 0 34px 4px rgba(234, 213, 168, 0.55)'
+                    : undefined,
+          }}
+        />
+      )}
       {/* Recessed Museum Plinth Playing Field */}
       <div
         style={{
@@ -525,6 +597,7 @@ const Board2DInner: React.FC<Board2DProps> = ({
                       piece ? { type: piece.type, color: piece.color } : null
                     )
                   }
+                  onPointerUp={(e) => handleSquarePointerUp(e, sqName)}
                   onKeyDown={(e) => handleSquareKeyDown(e, sqName, piece?.color)}
                   aria-label={`Square ${sqName}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}`}
                   style={squareStyles[r][c]}
@@ -819,9 +892,84 @@ const Board2DInner: React.FC<Board2DProps> = ({
           className="absolute inset-0 pointer-events-none z-20 rounded-[12px]"
           style={{
             background:
-              'linear-gradient(135deg, rgba(255,255,255,0.055) 0%, transparent 42%, rgba(0,0,0,0.14) 100%)',
+              tensionMode === 'clock'
+                ? 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(180,83,9,0.28) 100%)'
+                : tensionMode === 'win' || tensionMode === 'brilliancy'
+                  ? 'radial-gradient(circle at 50% 50%, rgba(247,232,190,0.16) 0%, transparent 62%)'
+                  : 'linear-gradient(135deg, rgba(255,255,255,0.055) 0%, transparent 42%, rgba(0,0,0,0.14) 100%)',
           }}
         />
+
+        {/* Signature Tapered Gold Silk Trail on Last Move */}
+        {silkTrailCoords && (
+          <svg
+            key={`trail-${lastMove?.from}-${lastMove?.to}-${fen}`}
+            viewBox="0 0 100 100"
+            className="absolute inset-0 w-full h-full pointer-events-none z-15 piece-silk-trail"
+          >
+            <line
+              x1={silkTrailCoords.from.x}
+              y1={silkTrailCoords.from.y}
+              x2={silkTrailCoords.to.x}
+              y2={silkTrailCoords.to.y}
+              stroke="#F4D896"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeDasharray="16 6"
+              opacity="0.58"
+            />
+          </svg>
+        )}
+
+        {/* User Tactical Annotation Circles & Arrows (Right-Click / Shift+Drag) */}
+        {(userCircles.length > 0 || userArrowCoords.length > 0) && (
+          <svg
+            viewBox="0 0 100 100"
+            className="absolute inset-0 w-full h-full pointer-events-none z-28"
+          >
+            <defs>
+              <marker
+                id="user-arrow-gold"
+                markerWidth="4.2"
+                markerHeight="4.2"
+                refX="2.5"
+                refY="2.1"
+                orient="auto"
+              >
+                <polygon points="0 0, 4.2 2.1, 0 4.2" fill="#F2D07D" />
+              </marker>
+            </defs>
+            {userCircles.map((sq) => {
+              const pt = sqToCoords(sq, orientation);
+              return (
+                <circle
+                  key={`uc-${sq}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="5.2"
+                  fill="none"
+                  stroke="#F2D07D"
+                  strokeWidth="0.95"
+                  opacity="0.92"
+                />
+              );
+            })}
+            {userArrowCoords.map((ar) => (
+              <line
+                key={`ua-${ar.from}-${ar.to}`}
+                x1={ar.fromPt.x}
+                y1={ar.fromPt.y}
+                x2={ar.toPt.x}
+                y2={ar.toPt.y}
+                stroke="#F2D07D"
+                strokeWidth="1.45"
+                strokeLinecap="round"
+                opacity="0.88"
+                markerEnd="url(#user-arrow-gold)"
+              />
+            ))}
+          </svg>
+        )}
 
         {/* Floating GPU-Translated Dragged Piece */}
         {activeDrag && (

@@ -21,6 +21,9 @@ import {
   Compass,
   Bookmark,
   Play,
+  Star,
+  Trophy,
+  Zap,
 } from 'lucide-react';
 import {
   AnalyzedMove,
@@ -35,6 +38,7 @@ import {
   GauntletState,
   GoldenRouteStep,
   HintInfo,
+  KnockoutCupState,
   MatchRecord,
   MoveStamp,
   PieceColor,
@@ -84,6 +88,13 @@ import { computeBrainProfile } from './utils/brainScore';
 import { analyzePlayerWeaknesses } from './utils/weaknessAnalysis';
 import { computeChessDNA } from './utils/chessDNA';
 import { triggerHaptic } from './utils/haptics';
+import {
+  buildKnockoutCup,
+  computeNextRankProgress,
+  evaluateMatchMedals,
+  extractBlunderDeck,
+  getFinishThemePalette,
+} from './utils/progression';
 import { HexagonRadar } from './components/HexagonRadar';
 import { Board2D } from './components/Board2D';
 import { MatchmakingModal } from './components/MatchmakingModal';
@@ -91,6 +102,7 @@ import { AnalysisView } from './components/AnalysisView';
 import { LearnInitialFocus, LearnView } from './components/LearnView';
 import { StatsView } from './components/StatsView';
 import { StylesSheet } from './components/StylesSheet';
+import { CareerPassportModal } from './components/CareerPassportModal';
 
 type AppView = 'dashboard' | 'arena' | 'play' | 'learn' | 'stats' | 'settings';
 
@@ -185,11 +197,18 @@ export default function App() {
 
   const [view, setView] = useState<AppView>('dashboard');
   const [arenaReturnView, setArenaReturnView] = useState<'dashboard' | 'play'>('dashboard');
+  const [passportOpen, setPassportOpen] = useState(false);
   const [learnFocus, setLearnFocus] = useState<LearnInitialFocus | null>(null);
   const [analyzingState, setAnalyzingState] = useState<{
     match: MatchRecord;
     initialPly?: number;
   } | null>(null);
+
+  const finishPalette = useMemo(
+    () => getFinishThemePalette(settings.luxuryFinish),
+    [settings.luxuryFinish]
+  );
+  const blunderDeck = useMemo(() => extractBlunderDeck(matches), [matches]);
 
   const brainProfile = useMemo(() => computeBrainProfile(stats, matches), [stats, matches]);
   const weaknessReport = useMemo(
@@ -245,6 +264,18 @@ export default function App() {
 
   const [gauntletState, setGauntletState] = useState<GauntletState>(DEFAULT_GAUNTLET);
   const [gauntletDraftOptions, setGauntletDraftOptions] = useState<GauntletPerk[] | null>(null);
+  const [cupState, setCupState] = useState<KnockoutCupState>({
+    active: false,
+    round: 1,
+    opponentIds: [],
+    bracketNames: [],
+    defeatedCount: 0,
+  });
+  const [ladderWins, setLadderWins] = useState<number>(0);
+  const [evalHistory, setEvalHistory] = useState<number[]>([20]);
+  const minWinPctSeenRef = useRef<number>(50);
+  const openingCompletedThisMatchRef = useRef<boolean>(false);
+  const lastTickSecRef = useRef<number>(-1);
   const [perkUsage, setPerkUsage] = useState({
     undoShieldUsed: false,
     twinKnightUsed: false,
@@ -548,6 +579,34 @@ export default function App() {
               ? [...prevBosses, bossCleared]
               : prevBosses;
 
+          const cupConquered = gameMode === 'cup' && cupState.active && cupState.round === 3 && result === 'win';
+          const nextCupWins = cupConquered ? (prev.cupWins ?? 0) + 1 : prev.cupWins ?? 0;
+          const nextLadderWins =
+            gameMode === 'ladder' && result === 'win' ? ladderWins + 1 : ladderWins;
+          const nextBulletLadderBest =
+            gameMode === 'ladder' && result === 'win'
+              ? Math.max(prev.bulletLadderBest ?? 0, nextLadderWins)
+              : prev.bulletLadderBest ?? 0;
+
+          const playerTimeLeft = playerColor === 'w' ? whiteTime : blackTime;
+          const newlyEarned = evaluateMatchMedals({
+            stats: prev,
+            result,
+            opponentElo: opponent.elo,
+            playerEloBefore: prev.elo,
+            minWinPctSeen: minWinPctSeenRef.current,
+            accuracy: initialAccuracy,
+            playerTimeRemaining: playerTimeLeft,
+            isTimed: timeControl.minutes > 0,
+            cupConquered,
+            newStreak: nextStreak,
+            earnedThreeStarOpening: false,
+          });
+          const mergedMedals =
+            newlyEarned.length > 0
+              ? Array.from(new Set([...(prev.medals ?? []), ...newlyEarned]))
+              : prev.medals ?? [];
+
           const updated: PlayerStats = {
             ...prev,
             elo: newElo,
@@ -569,11 +628,18 @@ export default function App() {
               (result === 'win' && gameMode !== 'passplay' && opponent.elo >= 2000),
             gauntletBestStage: nextGauntletBest,
             gauntletWins: nextGauntletWins,
+            cupWins: nextCupWins,
+            bulletLadderBest: nextBulletLadderBest,
+            medals: mergedMedals,
             completedEndgameBosses: nextBosses,
           };
           saveStats(updated);
           return updated;
         });
+
+        if (gameMode === 'ladder' && result === 'win') {
+          setLadderWins((n) => n + 1);
+        }
 
         setMatches((prev) => {
           const updated = [record, ...prev];
@@ -581,10 +647,41 @@ export default function App() {
           return updated;
         });
       } else if (plyCount >= 2 && isLearningOnly) {
+        // Track Opening Mastery Stars (1★ book completed, 2★ won, 3★ won with 85%+ accuracy or pure book)
+        const opId = activeOpeningIdRef.current;
+        const completedBook = openingCompletedThisMatchRef.current;
+        const starsEarned =
+          result === 'win' && completedBook
+            ? initialAccuracy >= 85 || !openingDeviatedRef.current
+              ? 3
+              : 2
+            : result === 'win' || completedBook
+              ? 1
+              : 0;
         setStats((prev) => {
+          const prevMap = prev.openingMastery ?? {};
+          const cur = prevMap[opId] ?? {
+            stars: 0,
+            completedBook: false,
+            wins: 0,
+            bestAccuracy: 0,
+          };
+          const nextStars = Math.max(cur.stars, starsEarned);
+          const nextMap = {
+            ...prevMap,
+            [opId]: {
+              stars: nextStars,
+              completedBook: cur.completedBook || completedBook,
+              wins: cur.wins + (result === 'win' ? 1 : 0),
+              bestAccuracy: Math.max(cur.bestAccuracy, initialAccuracy),
+            },
+          };
+          const earnedSage = nextStars >= 3 && !(prev.medals ?? []).includes('opening_sage');
           const updated: PlayerStats = {
             ...prev,
             activityDays: appendActivityDay(prev.activityDays),
+            openingMastery: nextMap,
+            medals: earnedSage ? [...(prev.medals ?? []), 'opening_sage'] : prev.medals ?? [],
           };
           saveStats(updated);
           return updated;
@@ -674,12 +771,16 @@ export default function App() {
       }
     },
     [
+      blackTime,
+      cupState.active,
+      cupState.round,
       gameMode,
       gauntletState.active,
       gauntletState.perks,
       gauntletState.stage,
       gauntletState.totalStages,
       getBotWorker,
+      ladderWins,
       opponent,
       playerColor,
       settings.hapticsEnabled,
@@ -688,6 +789,8 @@ export default function App() {
       stats.elo,
       stats.gamesPlayed,
       timeControl.label,
+      timeControl.minutes,
+      whiteTime,
     ]
   );
 
@@ -741,6 +844,11 @@ export default function App() {
 
       const newEval = evaluateBoard(c);
       setEvalCp(newEval);
+      setEvalHistory((prev) => [...prev.slice(-48), newEval]);
+      const liveProb = computeWinProbability(newEval, playerColor);
+      if (liveProb.winPct < minWinPctSeenRef.current) {
+        minWinPctSeenRef.current = liveProb.winPct;
+      }
       setOpeningName(detectOpeningName(c.history()));
 
       // Opening Guide (Learning-Only) route tracking & deviation win-probability check
@@ -754,6 +862,7 @@ export default function App() {
           setOpeningRecoveryMove(null);
           if (histSan.length >= activeOp.steps.length) {
             setOpeningBookCompleted(true);
+            openingCompletedThisMatchRef.current = true;
             if (!isBotMove) {
               triggerBanner(`${activeOp.name} Mastered · Free Play Active`);
             }
@@ -1136,6 +1245,8 @@ export default function App() {
       initialFen?: string;
       briefing?: string;
       preserveGauntlet?: GauntletState;
+      preserveCup?: KnockoutCupState;
+      preserveLadderWins?: number;
       endgameBoss?: EndgameBossTrial;
       openingId?: string;
     }) => {
@@ -1148,6 +1259,10 @@ export default function App() {
       playerMovesRef.current = 0;
       threeChecksRef.current = { w: 0, b: 0 };
       setThreeChecks({ w: 0, b: 0 });
+      minWinPctSeenRef.current = 50;
+      openingCompletedThisMatchRef.current = false;
+      lastTickSecRef.current = -1;
+      setEvalHistory([20]);
       lastCustomInitialFenRef.current = config.initialFen;
       endgameBossRef.current = config.endgameBoss
         ? { id: config.endgameBoss.id, goal: config.endgameBoss.goal }
@@ -1168,6 +1283,32 @@ export default function App() {
       }
       setGauntletState(gState);
       setGauntletDraftOptions(null);
+
+      // 8-Bot Knockout Cup bracket initialization
+      if (config.mode === 'cup') {
+        if (config.preserveCup) {
+          setCupState(config.preserveCup);
+        } else {
+          const built = buildKnockoutCup(stats.elo);
+          setCupState(built.cup);
+          effectiveOpponent = built.firstOpponent;
+        }
+      } else {
+        setCupState({
+          active: false,
+          round: 1,
+          opponentIds: [],
+          bracketNames: [],
+          defeatedCount: 0,
+        });
+      }
+
+      // Bullet Ladder rung tracking
+      if (config.mode === 'ladder') {
+        setLadderWins(config.preserveLadderWins ?? 0);
+      } else {
+        setLadderWins(0);
+      }
       setPerkUsage({
         undoShieldUsed: false,
         twinKnightUsed: false,
@@ -1337,6 +1478,13 @@ export default function App() {
             triggerBanner('Iron King Reserve · +25s Restored!');
             return t + 25;
           }
+          if (t <= 10.25 && t > 0.25) {
+            const sec = Math.ceil(t);
+            if (sec !== lastTickSecRef.current && playerColor === 'w') {
+              lastTickSecRef.current = sec;
+              triggerHaptic('tick', settings.hapticsEnabled, settings.soundEnabled);
+            }
+          }
           if (t <= 0.25) {
             finalizeGame(
               gameMode === 'passplay' ? 'loss' : playerColor === 'w' ? 'loss' : 'win',
@@ -1358,6 +1506,13 @@ export default function App() {
             setPerkUsage((u) => ({ ...u, ironKingUsed: true }));
             triggerBanner('Iron King Reserve · +25s Restored!');
             return t + 25;
+          }
+          if (t <= 10.25 && t > 0.25) {
+            const sec = Math.ceil(t);
+            if (sec !== lastTickSecRef.current && playerColor === 'b') {
+              lastTickSecRef.current = sec;
+              triggerHaptic('tick', settings.hapticsEnabled, settings.soundEnabled);
+            }
           }
           if (t <= 0.25) {
             finalizeGame(
@@ -1971,7 +2126,36 @@ export default function App() {
             aria-hidden="true"
             className="w-full h-full object-cover object-center opacity-[0.9] brightness-[1.06] contrast-[1.14]"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/5 to-black/25" />
+          {/* Dynamic Finish-Tinted Ambient Atmosphere */}
+          <div
+            className="absolute inset-0 transition-colors duration-500"
+            style={{
+              background: `radial-gradient(circle at 20% 15%, ${finishPalette.glowRgba}, transparent 55%), linear-gradient(180deg, ${finishPalette.bgTintRgba} 0%, rgba(0,0,0,0.08) 50%, rgba(0,0,0,0.28) 100%)`,
+            }}
+          />
+          {/* GPU Floating Ambient Dust Particles */}
+          {[
+            { left: '14%', top: '76%', size: 2.5, dur: '11s', delay: '0s' },
+            { left: '34%', top: '84%', size: 2, dur: '13s', delay: '2.2s' },
+            { left: '58%', top: '72%', size: 3, dur: '10.5s', delay: '4.1s' },
+            { left: '78%', top: '88%', size: 2, dur: '12.5s', delay: '1.4s' },
+            { left: '86%', top: '64%', size: 2.5, dur: '14s', delay: '3.6s' },
+            { left: '24%', top: '58%', size: 2, dur: '11.8s', delay: '5.3s' },
+          ].map((pt, i) => (
+            <span
+              key={i}
+              className="ambient-dust absolute rounded-full pointer-events-none"
+              style={{
+                left: pt.left,
+                top: pt.top,
+                width: `${pt.size}px`,
+                height: `${pt.size}px`,
+                backgroundColor: finishPalette.dustColor,
+                animationDuration: pt.dur,
+                animationDelay: pt.delay,
+              }}
+            />
+          ))}
         </div>
         <div className="relative z-10 flex flex-col flex-1 h-full overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
@@ -1986,16 +2170,24 @@ export default function App() {
               style={{ willChange: 'transform, opacity' }}
               className="flex flex-col h-full justify-between px-5 pb-5 bg-transparent overflow-y-auto no-scrollbar gpu-layer"
             >
-              {/* Top Transparent Obsidian Header with Etched Brand & Beveled Icon Controls */}
-              <header className="flex items-center justify-between shrink-0 pt-4 pb-3 game-topbar">
-                <div className="min-w-0">
-                  <span className="font-display text-[20px] font-black tracking-[0.06em] text-white leading-none block drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+              {/* Top Transparent Obsidian Header with Tappable Passport Brand */}
+              <header className="flex items-center justify-between shrink-0 pt-4 pb-2 game-topbar">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+                    setPassportOpen(true);
+                  }}
+                  aria-label="Open SixtyFour Career Passport"
+                  className="min-w-0 text-left group active:scale-[0.98] transition-transform"
+                >
+                  <span className="font-display text-[20px] font-black tracking-[0.06em] text-white leading-none block drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] group-hover:text-[#F5DE9F] transition-colors">
                     SixtyFour
                   </span>
                   <span className="text-[7.5px] uppercase tracking-[0.18em] text-zinc-200 font-extrabold truncate mt-1 block drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
-                    {brainProfile.rankTitle} · {stats.elo} ELO
+                    {brainProfile.rankTitle} · {stats.elo} ELO · Passport
                   </span>
-                </div>
+                </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -2037,8 +2229,46 @@ export default function App() {
                 </div>
               </header>
 
+              {/* Live Recent Form Strip & ELO Pulse */}
+              {matches.length > 0 && (() => {
+                const recent = matches.slice(0, 8);
+                const netDelta = recent.reduce((acc, m) => acc + (m.eloDelta || 0), 0);
+                return (
+                  <div className="flex items-center justify-between px-1 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-zinc-300 mr-0.5">
+                        Form
+                      </span>
+                      {recent.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          title={`${m.result.toUpperCase()} vs ${m.opponentName}`}
+                          aria-label={`Review ${m.result} against ${m.opponentName}`}
+                          onClick={() => setAnalyzingState({ match: m })}
+                          className={`w-2.5 h-2.5 rounded-full active:scale-125 transition-transform ${
+                            m.result === 'win'
+                              ? 'bg-[#F5DE9F] shadow-[0_0_8px_rgba(245,222,159,0.55)]'
+                              : m.result === 'loss'
+                                ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.45)]'
+                                : 'bg-zinc-400'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      className={`text-[10.5px] font-mono-tabular font-black ${
+                        netDelta >= 0 ? 'text-[#F5DE9F]' : 'text-rose-400'
+                      }`}
+                    >
+                      {netDelta >= 0 ? `+${netDelta}` : netDelta} ELO
+                    </span>
+                  </div>
+                );
+              })()}
+
               {/* Center Interactive Astrolabe Mastery Radar (Spacious Showcase) */}
-              <div className="my-auto py-3 flex flex-col items-center">
+              <div className="my-auto py-2 flex flex-col items-center">
                 <HexagonRadar
                   profile={brainProfile}
                   stats={stats}
@@ -2122,13 +2352,24 @@ export default function App() {
                 </div>
 
                 {savedGames.length > 0 && (
-                  <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl obsidian-glass-card">
+                  <div className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl obsidian-glass-card">
                     <button
                       type="button"
                       onClick={() => handleResumeSavedGame(savedGames[0])}
-                      className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 group"
+                      className="flex-1 min-w-0 text-left flex items-center gap-2.5 group"
                     >
-                      <div className="min-w-0">
+                      <div className="w-[46px] h-[46px] rounded-md overflow-hidden shrink-0 shadow-md">
+                        <Board2D
+                          fen={savedGames[0].fen}
+                          orientation={savedGames[0].playerColor}
+                          pieceStyle={settings.pieceStyle}
+                          luxuryFinish={settings.luxuryFinish}
+                          showCoordinates={false}
+                          interactive={false}
+                          onMove={() => false}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
                         <span className="text-[9.5px] uppercase tracking-[0.16em] text-[#EAD5A8] font-black flex items-center gap-1">
                           <Bookmark className="w-3 h-3" />
                           <span>
@@ -2139,7 +2380,7 @@ export default function App() {
                           {savedGames[0].title}
                         </span>
                         <span className="block text-[10px] font-mono-tabular font-bold text-zinc-300 mt-0.5">
-                          Move {Math.max(1, Math.ceil(savedGames[0].movesCount / 2))} ·{' '}
+                          Mv {Math.max(1, Math.ceil(savedGames[0].movesCount / 2))} ·{' '}
                           <span className="text-[#F5DE9F]">Win {savedGames[0].winPct}%</span>
                         </span>
                       </div>
@@ -2162,6 +2403,54 @@ export default function App() {
                     )}
                   </div>
                 )}
+
+                {/* Contextual Smart Next Step Prompt */}
+                {(() => {
+                  const rankInfo = computeNextRankProgress(brainProfile.overallScore);
+                  const pendingBlunders = blunderDeck.filter(
+                    (b) => !(stats.clearedBlunderKeys ?? []).includes(b.key)
+                  ).length;
+                  const smartPrompt =
+                    pendingBlunders > 0
+                      ? {
+                          label: `Drill ${pendingBlunders} blunder${pendingBlunders === 1 ? '' : 's'} from your games`,
+                          action: () => {
+                            setLearnFocus({ tab: 'blunders', nonce: Date.now() });
+                            setView('learn');
+                          },
+                        }
+                      : rankInfo.nextTitle
+                        ? {
+                            label: `${rankInfo.pointsNeeded.toFixed(2)} pts to ${rankInfo.nextTitle}`,
+                            action: () => {
+                              setArenaReturnView('dashboard');
+                              setView('arena');
+                            },
+                          }
+                        : {
+                            label: 'Conquer the 8-Bot Knockout Cup',
+                            action: () => {
+                              setArenaReturnView('dashboard');
+                              setView('arena');
+                            },
+                          };
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+                        smartPrompt.action();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-1 text-[10.5px] font-bold text-[#EAD5A8] hover:text-white transition-colors"
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Zap className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{smartPrompt.label}</span>
+                      </span>
+                      <span className="shrink-0 opacity-80">Go →</span>
+                    </button>
+                  );
+                })()}
 
                 <button
                   type="button"
@@ -2209,6 +2498,9 @@ export default function App() {
                 currentTimeControl={timeControl}
                 matches={matches}
                 botRivalries={stats.botRivalries}
+                openingMastery={stats.openingMastery}
+                cupWins={stats.cupWins ?? 0}
+                bulletLadderBest={stats.bulletLadderBest ?? 0}
                 chessDNA={chessDNA}
                 backLabel={arenaReturnView === 'play' ? 'Match' : 'Dashboard'}
                 onClose={() => setView(arenaReturnView)}
@@ -2242,8 +2534,12 @@ export default function App() {
                 <span className="text-xs text-white font-black tracking-wide truncate">
                   {gameMode === 'openinglab'
                     ? `Opening Guide · ${activeOpening.shortName}`
-                    : gameMode === 'gauntlet'
-                      ? `Gauntlet ${gauntletState.stage}/${gauntletState.totalStages}`
+                    : gameMode === 'cup'
+                      ? `Cup ${cupState.round === 1 ? 'QF' : cupState.round === 2 ? 'SF' : 'Final'}`
+                      : gameMode === 'ladder'
+                        ? `Bullet Ladder · ${ladderWins}W`
+                        : gameMode === 'gauntlet'
+                          ? `Gauntlet ${gauntletState.stage}/${gauntletState.totalStages}`
                       : gameMode === 'koth'
                         ? 'King of the Hill'
                         : gameMode === 'threecheck'
@@ -2350,6 +2646,18 @@ export default function App() {
                               }`}
                             />
                             <span>{op.shortName}</span>
+                            {(stats.openingMastery?.[op.id]?.stars ?? 0) > 0 && (
+                              <span className="flex items-center gap-0.5 ml-0.5">
+                                {Array.from({ length: stats.openingMastery?.[op.id]?.stars ?? 0 }).map((_, i) => (
+                                  <Star
+                                    key={i}
+                                    className={`w-2 h-2 ${
+                                      isActive ? 'fill-[#09090B] text-[#09090B]' : 'fill-[#F5DE9F] text-[#F5DE9F]'
+                                    }`}
+                                  />
+                                ))}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -2499,47 +2807,73 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Fixed-Height Live Win / Draw / Loss % Strip (Every Match) */}
-                    <div className="h-[34px] px-3 py-1.5 rounded-xl obsidian-glass-card flex flex-col justify-between overflow-hidden">
-                      <div className="flex items-center justify-between gap-2 text-[10px] leading-none">
-                        <div className="flex items-center gap-1.5 font-mono-tabular shrink-0">
-                          <span className="font-bold text-[#F2D07D]">
-                            {gameMode === 'passplay' ? 'White' : 'Win'} {matchWinProb.winPct}%
-                          </span>
-                          <span className="text-zinc-500">·</span>
-                          <span className="font-medium text-zinc-300">
-                            Draw {matchWinProb.drawPct}%
-                          </span>
-                          <span className="text-zinc-500">·</span>
-                          <span className="font-bold text-rose-300">
-                            {gameMode === 'passplay' ? 'Black' : 'Loss'} {matchWinProb.lossPct}%
+                    {/* Fixed-Height Live Win/Draw/Loss % + Eval Momentum Sparkline */}
+                    <div className="h-[34px] px-3 py-1 rounded-xl obsidian-glass-card flex items-center gap-2.5 overflow-hidden">
+                      <div className="flex-1 min-w-0 flex flex-col justify-between h-full py-0.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px] leading-none">
+                          <div className="flex items-center gap-1.5 font-mono-tabular shrink-0">
+                            <span className="font-bold text-[#F2D07D]">
+                              {gameMode === 'passplay' ? 'White' : 'Win'} {matchWinProb.winPct}%
+                            </span>
+                            <span className="text-zinc-500">·</span>
+                            <span className="font-medium text-zinc-300">
+                              Draw {matchWinProb.drawPct}%
+                            </span>
+                            <span className="text-zinc-500">·</span>
+                            <span className="font-bold text-rose-300">
+                              {gameMode === 'passplay' ? 'Black' : 'Loss'} {matchWinProb.lossPct}%
+                            </span>
+                          </div>
+                          <span className="font-medium text-[#DFC083] truncate text-right">
+                            {botThinking
+                              ? `${opponent.name}…`
+                              : gameMode === 'teaching' || gameMode === 'timemachine'
+                                ? coachNote
+                                : openingName ?? formatEvalLabel(evalCp)}
                           </span>
                         </div>
-                        <span className="font-medium text-[#DFC083] truncate text-right">
-                          {botThinking
-                            ? `${opponent.name}…`
-                            : gameMode === 'teaching' || gameMode === 'timemachine'
-                              ? coachNote
-                              : openingName ?? formatEvalLabel(evalCp)}
-                        </span>
+                        <div className="h-[4px] w-full rounded-full overflow-hidden flex bg-black/75">
+                          <div
+                            className="h-full transition-[width] duration-200 ease-out"
+                            style={{
+                              width: `${matchWinProb.winPct}%`,
+                              background: 'linear-gradient(90deg, #DFC083 0%, #F7E5B4 100%)',
+                            }}
+                          />
+                          <div
+                            className="h-full bg-zinc-400/70 transition-[width] duration-200 ease-out"
+                            style={{ width: `${matchWinProb.drawPct}%` }}
+                          />
+                          <div
+                            className="h-full bg-rose-500/80 transition-[width] duration-200 ease-out"
+                            style={{ width: `${matchWinProb.lossPct}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-[4px] w-full rounded-full overflow-hidden flex bg-black/75">
-                        <div
-                          className="h-full transition-[width] duration-200 ease-out"
-                          style={{
-                            width: `${matchWinProb.winPct}%`,
-                            background: 'linear-gradient(90deg, #DFC083 0%, #F7E5B4 100%)',
-                          }}
+                      {/* Live Eval Momentum Wave Sparkline */}
+                      <svg
+                        viewBox="0 0 60 22"
+                        className="w-[54px] h-[22px] shrink-0 bg-black/45 rounded-md overflow-hidden"
+                        aria-label="Evaluation momentum wave"
+                      >
+                        <line x1="0" y1="11" x2="60" y2="11" stroke="rgba(255,255,255,0.16)" strokeWidth="0.6" />
+                        <polyline
+                          fill="none"
+                          stroke="#F2D07D"
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={(evalHistory.length >= 2 ? evalHistory : [evalCp, evalCp])
+                            .map((cp, idx, arr) => {
+                              const adj = playerColor === 'w' ? cp : -cp;
+                              const clamped = Math.max(-700, Math.min(700, adj));
+                              const x = (idx / Math.max(1, arr.length - 1)) * 60;
+                              const y = 11 - (clamped / 700) * 9.2;
+                              return `${x.toFixed(1)},${y.toFixed(1)}`;
+                            })
+                            .join(' ')}
                         />
-                        <div
-                          className="h-full bg-zinc-400/70 transition-[width] duration-200 ease-out"
-                          style={{ width: `${matchWinProb.drawPct}%` }}
-                        />
-                        <div
-                          className="h-full bg-rose-500/80 transition-[width] duration-200 ease-out"
-                          style={{ width: `${matchWinProb.lossPct}%` }}
-                        />
-                      </div>
+                      </svg>
                     </div>
                   </div>
                 )}
@@ -2638,6 +2972,19 @@ export default function App() {
                         onSetPremove={handleSetPremove}
                         moveStamp={moveStamp}
                         shakeTrigger={shakeTrigger}
+                        tensionMode={
+                          gameResult?.result === 'win'
+                            ? 'win'
+                            : moveStamp?.badge === '!!'
+                              ? 'brilliancy'
+                              : chessRef.current.inCheck() && currentTurn === playerColor
+                                ? 'check'
+                                : timeControl.minutes > 0 &&
+                                    !gameResult &&
+                                    (playerColor === 'w' ? whiteTime : blackTime) <= 30
+                                  ? 'clock'
+                                  : 'none'
+                        }
                         autoQueen={settings.autoQueen}
                         lastMove={lastMove}
                         hint={hint}
@@ -2792,8 +3139,29 @@ export default function App() {
                 completedTraps={stats.completedTraps ?? []}
                 completedEndgameBosses={stats.completedEndgameBosses ?? []}
                 visualizationSolved={stats.visualizationSolved ?? 0}
+                blunderDeck={blunderDeck}
+                clearedBlunderKeys={stats.clearedBlunderKeys ?? []}
                 weaknessReport={weaknessReport}
                 initialFocus={learnFocus}
+                onBlunderCleared={(key) => {
+                  setStats((prev) => {
+                    const prevKeys = prev.clearedBlunderKeys ?? [];
+                    if (prevKeys.includes(key)) return prev;
+                    const nextKeys = [...prevKeys, key];
+                    const earnedHunter =
+                      nextKeys.length >= 10 && !(prev.medals ?? []).includes('blunder_hunter');
+                    const updated: PlayerStats = {
+                      ...prev,
+                      clearedBlunderKeys: nextKeys,
+                      medals: earnedHunter
+                        ? [...(prev.medals ?? []), 'blunder_hunter']
+                        : prev.medals ?? [],
+                      activityDays: appendActivityDay(prev.activityDays),
+                    };
+                    saveStats(updated);
+                    return updated;
+                  });
+                }}
                 onSurvivalFinished={(score) => {
                   setStats((prev) => {
                     const updated: PlayerStats = {
@@ -3156,10 +3524,63 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2">
+                  {/* Knockout Cup Next Round */}
+                  {gameResult.result === 'win' && gameMode === 'cup' && cupState.active && cupState.round < 3 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextRound = (cupState.round + 1) as 2 | 3;
+                        const nextOppId = cupState.opponentIds[nextRound - 1];
+                        const nextOpp = BOT_OPPONENTS.find((b) => b.id === nextOppId) ?? opponent;
+                        startNewMatch({
+                          mode: 'cup',
+                          opponent: nextOpp,
+                          timeControl,
+                          playerColor,
+                          preserveCup: {
+                            ...cupState,
+                            round: nextRound,
+                            defeatedCount: cupState.defeatedCount + 1,
+                          },
+                          briefing: `Knockout Cup ${nextRound === 2 ? 'Semifinal' : 'Grand Final'} vs ${nextOpp.name} (${nextOpp.elo})`,
+                        });
+                      }}
+                      className="w-full h-11 rounded-2xl platinum-cta text-xs font-black flex items-center justify-center gap-1.5 hover:brightness-95 active:scale-[0.985] transition-transform"
+                    >
+                      <Trophy className="w-4 h-4" />
+                      <span>
+                        Advance to {cupState.round === 1 ? 'Semifinal' : 'Grand Final'}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Bullet Ladder Escalation */}
+                  {gameResult.result === 'win' && gameMode === 'ladder' && nextMasterOpponent && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startNewMatch({
+                          mode: 'ladder',
+                          opponent: nextMasterOpponent,
+                          timeControl,
+                          playerColor,
+                          preserveLadderWins: ladderWins,
+                          briefing: `Bullet Ladder Rung ${ladderWins + 1} vs ${nextMasterOpponent.name} (${nextMasterOpponent.elo})`,
+                        })
+                      }
+                      className="w-full h-11 rounded-2xl platinum-cta text-xs font-black flex items-center justify-center gap-1.5 hover:brightness-95 active:scale-[0.985] transition-transform"
+                    >
+                      <Zap className="w-4 h-4" />
+                      <span>Next Rung · {nextMasterOpponent.name} ({nextMasterOpponent.elo})</span>
+                    </button>
+                  )}
+
                   {gameResult.result === 'win' &&
                     nextMasterOpponent &&
                     gameMode !== 'passplay' &&
-                    gameMode !== 'openinglab' && (
+                    gameMode !== 'openinglab' &&
+                    gameMode !== 'cup' &&
+                    gameMode !== 'ladder' && (
                       <button
                         type="button"
                         onClick={() =>
@@ -3226,6 +3647,18 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
+        <CareerPassportModal
+          open={passportOpen}
+          stats={stats}
+          brainProfile={brainProfile}
+          chessDNA={chessDNA}
+          luxuryFinish={settings.luxuryFinish}
+          onSelectFinish={(id) => {
+            triggerHaptic('ui', settings.hapticsEnabled, settings.soundEnabled);
+            updateSettings({ luxuryFinish: id });
+          }}
+          onClose={() => setPassportOpen(false)}
+        />
         </div>
       </div>
     </div>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X, Zap } from 'lucide-react';
 import { BrainProfile, PlayerStats } from '../types/chess';
+import { computeNextRankProgress } from '../utils/progression';
 
 interface HexagonRadarProps {
   profile: BrainProfile;
@@ -56,6 +57,10 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
   );
 
   const selectedAxis = profile.axes.find((a) => a.key === selectedAxisKey) ?? null;
+  const rankProgress = useMemo(
+    () => computeNextRankProgress(profile.overallScore),
+    [profile.overallScore]
+  );
 
   return (
     <div className="w-full rounded-[28px] obsidian-glass-card px-4 pt-3 pb-3.5">
@@ -364,6 +369,31 @@ const HexagonRadarInner: React.FC<HexagonRadarProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Next Rank Progress Bar */}
+      <div className="mt-2.5 pt-2 border-t border-black/45 space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="font-bold text-zinc-300 truncate">
+            {rankProgress.nextTitle
+              ? `Next Rank · ${rankProgress.nextTitle}`
+              : 'Max Rank · Grand Architect'}
+          </span>
+          <span className="font-mono-tabular font-bold text-[#EAD5A8] shrink-0">
+            {rankProgress.nextTitle
+              ? `+${rankProgress.pointsNeeded.toFixed(2)} pts · ${rankProgress.progressPct}%`
+              : '100%'}
+          </span>
+        </div>
+        <div className="h-[4px] w-full rounded-full bg-black/65 overflow-hidden">
+          <div
+            className="h-full rounded-full transition-[width] duration-300 ease-out"
+            style={{
+              width: `${rankProgress.progressPct}%`,
+              background: 'linear-gradient(90deg, #DFC083 0%, #F7E8C3 100%)',
+            }}
+          />
+        </div>
+      </div>
     </div>
   );
 };
